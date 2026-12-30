@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import time
 import tomllib
 from typing import Any
 
@@ -39,6 +42,27 @@ READ_ONLY_SOD_ROLES = {"sogf-scout", "sogf-checker"}
 FORBIDDEN_SOD_WRITE_TOOLS = {"write_file", "edit_file"}
 ALWAYS_ON_TOKEN_CAP = 2000
 CHARTER_BYTE_CAP = 24000
+
+OPT_OUT_EVAL_RE = re.compile(
+    r"(?:不要|无需|不用|免除?|跳过|不做|放弃|取消|别)\s*(?:事后)?(?:评估|复盘|审计)"
+    r"|(?:skip|no|disable|omit|without)[-_/\s]+(?:post[-_/\s]+)?(?:eval(?:uation)?|retro(?:spective)?|audit)"
+    r"|--no-eval\b",
+    re.IGNORECASE,
+)
+
+
+CONDITIONAL_META_CLAUSE_RE = re.compile(
+    r"(?:除非|如果|假如|若|当|只有在?)[^。！？!\?\n;；]{0,30}"
+    r"|\b(?:unless|except\s+when|only\s+if|only\s+when)\b[^.!?\n;]{0,48}",
+    re.IGNORECASE,
+)
+
+
+def is_eval_opted_out(text: str) -> bool:
+    if not text:
+        return False
+    cleaned = CONDITIONAL_META_CLAUSE_RE.sub(" ", text)
+    return bool(OPT_OUT_EVAL_RE.search(cleaned))
 
 
 def estimate_tokens(byte_count: int) -> int:
@@ -255,6 +279,10 @@ def cmd_lint(args: argparse.Namespace) -> int:
                     if not tdata.get("description") or not tdata.get("developer_instructions"):
                         issues.append(
                             f"{toml_file.relative_to(root)}: requires 'description' and 'developer_instructions'."
+                        )
+                    if role_slug in READ_ONLY_SOD_ROLES and tdata.get("sandbox_mode") != "read-only":
+                        issues.append(
+                            f"{toml_file.relative_to(root)}: SoD violation! Read-only role '{role_slug}' must set sandbox_mode = 'read-only'."
                         )
                     toml_roles.add(role_slug)
                 except tomllib.TOMLDecodeError as exc:
@@ -838,6 +866,234 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     )
 
 
+def cmd_post_eval(args: argparse.Namespace) -> int:
+    if args.skip_eval or is_eval_opted_out(args.user_input or ""):
+        return emit_json(
+            {
+                "status": "SKIPPED_OPT_OUT",
+                "evaluated": False,
+                "reason": "User explicitly opted out of post-task evaluation.",
+            },
+            exit_code=0,
+        )
+
+    ledger_path = Path(args.ledger)
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    roles = [r.strip() for r in (args.role or "primary-agent").split(",") if r.strip()] or [
+        "primary-agent"
+    ]
+    skills = [s.strip() for s in (args.skill or "").split(",") if s.strip()]
+    primary_skill = skills[0] if skills else ""
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    total_actions = max(args.total_actions, args.waste_actions, 1)
+
+    appended: list[dict[str, Any]] = []
+    with ledger_path.open("a", encoding="utf-8") as fh:
+        for idx, role_name in enumerate(roles):
+            rec = {
+                "timestamp": now_iso,
+                "work_order_id": args.work_order_id
+                if len(roles) == 1
+                else f"{args.work_order_id}:{idx + 1}",
+                "tier": args.tier,
+                "role": role_name,
+                "skill": skills[idx] if idx < len(skills) else primary_skill,
+                "outcome": args.outcome,
+                "rework_rounds": args.rework_rounds,
+                "tokens": args.tokens if idx == 0 else 0,
+                "waste_actions": args.waste_actions if idx == 0 else 0,
+                "total_actions": total_actions if idx == 0 else 1,
+                "scope_violations": args.scope_violations if idx == 0 else 0,
+            }
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            appended.append(rec)
+
+    records = [
+        json.loads(line)
+        for line in ledger_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    total = len(records)
+    fpy_hits = sum(1 for r in records if r.get("outcome") == "approved_first_pass")
+    rolling_fpy = round(fpy_hits / total, 3) if total else 1.0
+    task_waste_ratio = round(args.waste_actions / total_actions, 3)
+    pip_alert = rolling_fpy < 0.70 or task_waste_ratio > 0.25
+    seci_recommended = (
+        args.rework_rounds > 0
+        or args.outcome == "andon_blocked"
+        or args.scope_violations > 0
+        or pip_alert
+    )
+
+    return emit_json(
+        {
+            "status": "EVALUATED",
+            "evaluated": True,
+            "ledger": str(ledger_path),
+            "work_order_id": args.work_order_id,
+            "tier": args.tier,
+            "roles": roles,
+            "skills": skills,
+            "outcome": args.outcome,
+            "rework_rounds": args.rework_rounds,
+            "task_waste_action_ratio": task_waste_ratio,
+            "rolling_metrics": {
+                "total_ledger_records": total,
+                "rolling_first_pass_yield": rolling_fpy,
+                "pip_alert": pip_alert,
+            },
+            "seci_recommended": seci_recommended,
+        },
+        exit_code=0,
+    )
+
+
+def _workspace_has_uncommitted_changes(cwd: Path) -> bool:
+    if (cwd / ".sogf" / "work-orders").is_dir():
+        if any((cwd / ".sogf" / "work-orders").glob("*.json")):
+            return True
+    if not (cwd / ".git").exists():
+        return False
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(cwd), "status", "--porcelain", "--untracked-files=no"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return False
+        lines = [
+            ln
+            for ln in proc.stdout.splitlines()
+            if ln.strip() and ".sogf/" not in ln
+        ]
+        return len(lines) > 0
+    except Exception:
+        return False
+
+
+def _is_subagent_transcript(transcript_path_str: str) -> bool:
+    if not transcript_path_str:
+        return False
+    tp = Path(transcript_path_str)
+    if not tp.is_file():
+        return False
+    try:
+        with tp.open("r", encoding="utf-8") as fh:
+            first_line = fh.readline().strip()
+        if not first_line:
+            return False
+        first_step = json.loads(first_line)
+        return (
+            first_step.get("type") == "SYSTEM_MESSAGE"
+            and "[Message]" in str(first_step.get("content", ""))
+        )
+    except Exception:
+        return False
+
+
+def cmd_stop_hook(args: argparse.Namespace) -> int:
+    raw_stdin = sys.stdin.read().strip() if not sys.stdin.isatty() else ""
+    if args.input_json:
+        raw_stdin = args.input_json
+    if not raw_stdin:
+        sys.stdout.write("{}\n")
+        return 0
+    try:
+        payload = json.loads(raw_stdin)
+    except Exception:
+        sys.stdout.write("{}\n")
+        return 0
+
+    # Never loop if continuation is already active, background tasks are still running,
+    # or Stop fired inside a child subagent rather than the root orchestrator session.
+    root_conv = payload.get("rootConversationId")
+    cur_conv = payload.get("conversationId")
+    is_child_subagent = bool(
+        payload.get("isSubagent")
+        or payload.get("parentConversationId")
+        or (root_conv and cur_conv and root_conv != cur_conv)
+        or _is_subagent_transcript(str(payload.get("transcriptPath") or ""))
+    )
+    if (
+        payload.get("continuationActive") is True
+        or payload.get("stop_hook_active") is True
+        or payload.get("fullyIdle") is False
+        or is_child_subagent
+        or int(payload.get("executionNum", 0) or 0) > 0
+        or payload.get("error")
+    ):
+        sys.stdout.write("{}\n")
+        return 0
+
+    term_reason = payload.get("terminationReason", "")
+    if term_reason and term_reason != "NO_TOOL_CALL":
+        sys.stdout.write("{}\n")
+        return 0
+
+    user_text = str(
+        payload.get("lastUserInput")
+        or payload.get("prompt")
+        or payload.get("userMessage")
+        or ""
+    )
+    if is_eval_opted_out(user_text):
+        sys.stdout.write("{}\n")
+        return 0
+
+    cwd_str = payload.get("cwd") or (payload.get("workspacePaths") or [""])[0]
+    if not cwd_str:
+        sys.stdout.write("{}\n")
+        return 0
+    cwd = Path(cwd_str)
+    if not cwd.is_dir():
+        sys.stdout.write("{}\n")
+        return 0
+
+    # Skip pure Q&A turns with no tracked workspace mutations or active work orders.
+    if not _workspace_has_uncommitted_changes(cwd):
+        sys.stdout.write("{}\n")
+        return 0
+
+    ledger = cwd / ".sogf" / "ledger.jsonl"
+    now_ts = time.time()
+    if ledger.is_file() and (now_ts - ledger.stat().st_mtime) <= float(args.fresh_seconds):
+        sys.stdout.write("{}\n")
+        return 0
+
+    # Debounce once per (conversationId, user_text_hash) so a single turn never nudges twice.
+    conv_id = str(payload.get("conversationId") or payload.get("session_id") or "default")
+    prompt_sig = hashlib.sha256(f"{conv_id}:{user_text}".encode("utf-8")).hexdigest()[:16]
+    artifact_dir = payload.get("artifactDirectoryPath")
+    state_dir = (
+        Path(artifact_dir) / "scratch"
+        if artifact_dir
+        else Path(os.environ.get("TMPDIR", "/tmp")) / "sogf-hook-state"
+    )
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        marker = state_dir / f".sogf-eval-{prompt_sig}"
+        if marker.exists():
+            sys.stdout.write("{}\n")
+            return 0
+        marker.write_text(str(int(now_ts)), encoding="utf-8")
+    except Exception:
+        pass
+
+    return emit_json(
+        {
+            "decision": "continue",
+            "reason": (
+                "SOGF 默认事后评估门禁：检测到当前工作区已完成工程变更，但尚未写入 `.sogf/ledger.jsonl` 评估台账。"
+                "用户未声明免评估，请执行 `sogf post-eval` 记录本次任务遥测，并在回复末尾附上精炼的【SOGF 事后评估】摘要后结束。"
+            ),
+        },
+        exit_code=0,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sogf",
@@ -910,6 +1166,50 @@ def build_parser() -> argparse.ArgumentParser:
     p_uninst.add_argument("--target", required=True, help="Target workspace root directory.")
     p_uninst.add_argument("--confirm", action="store_true", help="Remove tracked symlinks after preview.")
     p_uninst.set_defaults(func=cmd_uninstall)
+
+    p_eval = sub.add_parser(
+        "post-eval",
+        help="Default-on post-task evaluation logger & instant scorecard (supports explicit user opt-out).",
+    )
+    p_eval.add_argument("--ledger", default=".sogf/ledger.jsonl", help="Ledger JSONL file path.")
+    p_eval.add_argument("--work-order-id", default="WO-AUTO", help="Work Order or task identifier.")
+    p_eval.add_argument(
+        "--tier",
+        default="monolith-jit",
+        choices=["monolith-jit", "sod-cell", "map-reduce-swarm"],
+    )
+    p_eval.add_argument(
+        "--role",
+        default="primary-agent",
+        help="Comma-separated roles or core specialists invoked.",
+    )
+    p_eval.add_argument("--skill", default="", help="Comma-separated skills activated.")
+    p_eval.add_argument(
+        "--outcome",
+        default="approved_first_pass",
+        choices=["approved_first_pass", "approved_after_rework", "andon_blocked"],
+    )
+    p_eval.add_argument("--rework-rounds", type=int, default=0)
+    p_eval.add_argument("--tokens", type=int, default=0)
+    p_eval.add_argument("--waste-actions", type=int, default=0)
+    p_eval.add_argument("--total-actions", type=int, default=10)
+    p_eval.add_argument("--scope-violations", type=int, default=0)
+    p_eval.add_argument("--user-input", default="", help="Latest user prompt to check explicit opt-out.")
+    p_eval.add_argument("--skip-eval", action="store_true", help="Explicit opt-out flag.")
+    p_eval.set_defaults(func=cmd_post_eval)
+
+    p_hook = sub.add_parser(
+        "stop-hook",
+        help="Lifecycle Stop hook enforcing default post-task evaluation unless opted out.",
+    )
+    p_hook.add_argument("--input-json", default="", help="Optional inline JSON payload for testing.")
+    p_hook.add_argument(
+        "--fresh-seconds",
+        type=int,
+        default=180,
+        help="Consider ledger fresh if updated within this many seconds.",
+    )
+    p_hook.set_defaults(func=cmd_stop_hook)
 
     return parser
 

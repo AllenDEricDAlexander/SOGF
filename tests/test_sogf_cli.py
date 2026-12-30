@@ -203,6 +203,142 @@ class TestSogfCli(unittest.TestCase):
             self.assertEqual(removed["mode"], "REMOVED")
             self.assertFalse((target / ".claude" / "agents" / "sogf-checker.md").exists())
 
+    def test_default_post_eval_and_opt_out_and_stop_hook(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ledger = tmp_path / ".sogf" / "ledger.jsonl"
+
+            # 1. Explicit opt-out phrases skip evaluation and leave ledger untouched
+            for phrase in ["这次修一下，不要评估", "Please fix typo, skip eval", "run --no-eval"]:
+                code, skipped = run_cli(
+                    "post-eval",
+                    "--ledger",
+                    str(ledger),
+                    "--work-order-id",
+                    "WO-SKIP",
+                    "--user-input",
+                    phrase,
+                )
+                self.assertEqual(code, 0)
+                self.assertEqual(skipped["status"], "SKIPPED_OPT_OUT")
+                self.assertFalse(skipped["evaluated"])
+                self.assertFalse(ledger.exists())
+
+            # 2. Normal request evaluates by default, logs multi-role telemetry, and computes rolling metrics
+            code, evaluated = run_cli(
+                "post-eval",
+                "--ledger",
+                str(ledger),
+                "--work-order-id",
+                "WO-301",
+                "--tier",
+                "sod-cell",
+                "--role",
+                "rust-engineer,sogf-checker",
+                "--skill",
+                "sogf-dispatch,localskillhub",
+                "--outcome",
+                "approved_first_pass",
+                "--rework-rounds",
+                "0",
+                "--waste-actions",
+                "1",
+                "--total-actions",
+                "10",
+                "--user-input",
+                "做成默认触发事后评估的机制，除非我要求了，不要评估的情况，才放弃事后评估。",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(evaluated["status"], "EVALUATED")
+            self.assertTrue(evaluated["evaluated"])
+            self.assertFalse(evaluated["seci_recommended"])
+            self.assertEqual(evaluated["rolling_metrics"]["total_ledger_records"], 2)
+
+            # 3. Stop hook enforces post-eval once on dirty work-order workspace, respects opt-out & continuationActive
+            ws_dir = tmp_path / "dirty-ws"
+            wo_dir = ws_dir / ".sogf" / "work-orders"
+            wo_dir.mkdir(parents=True)
+            (wo_dir / "WO-999.json").write_text("{}", encoding="utf-8")
+
+            opt_out_payload = json.dumps(
+                {
+                    "conversationId": "conv-optout",
+                    "cwd": str(ws_dir),
+                    "artifactDirectoryPath": str(tmp_path / "art1"),
+                    "lastUserInput": "改完直接发我，免评估",
+                    "terminationReason": "NO_TOOL_CALL",
+                    "continuationActive": False,
+                }
+            )
+            code, hook_skip = run_cli("stop-hook", "--input-json", opt_out_payload)
+            self.assertEqual(code, 0)
+            self.assertEqual(hook_skip, {})
+
+            active_payload = json.dumps(
+                {
+                    "conversationId": "conv-enforce",
+                    "cwd": str(ws_dir),
+                    "artifactDirectoryPath": str(tmp_path / "art2"),
+                    "lastUserInput": "重构子代理分发模块",
+                    "terminationReason": "NO_TOOL_CALL",
+                    "continuationActive": False,
+                }
+            )
+            code, hook_cont = run_cli("stop-hook", "--input-json", active_payload)
+            self.assertEqual(code, 0)
+            self.assertEqual(hook_cont.get("decision"), "continue")
+
+            # Second call in same turn/prompt is debounced (no infinite loop!)
+            code, hook_debounced = run_cli("stop-hook", "--input-json", active_payload)
+            self.assertEqual(code, 0)
+            self.assertEqual(hook_debounced, {})
+
+            # Async yield (fullyIdle=False) and child subagent sessions never trigger stop-hook nudge
+            subagent_transcript = tmp_path / "subagent_transcript.jsonl"
+            subagent_transcript.write_text(
+                json.dumps(
+                    {
+                        "step_index": 0,
+                        "source": "SYSTEM",
+                        "type": "SYSTEM_MESSAGE",
+                        "content": "[Message] timestamp=2026-12-30T00:00:00Z sender=parent-id content=Check code",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            for non_root_payload in [
+                {
+                    "conversationId": "conv-async",
+                    "cwd": str(ws_dir),
+                    "artifactDirectoryPath": str(tmp_path / "art3"),
+                    "lastUserInput": "并行启动子代理检查",
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": False,
+                },
+                {
+                    "conversationId": "subagent-child-1",
+                    "rootConversationId": "conv-root-parent",
+                    "cwd": str(ws_dir),
+                    "artifactDirectoryPath": str(tmp_path / "art4"),
+                    "lastUserInput": "只读审查",
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                },
+                {
+                    "conversationId": "subagent-via-transcript",
+                    "transcriptPath": str(subagent_transcript),
+                    "cwd": str(ws_dir),
+                    "artifactDirectoryPath": str(tmp_path / "art5"),
+                    "lastUserInput": "Act as sogf-checker",
+                    "terminationReason": "NO_TOOL_CALL",
+                    "fullyIdle": True,
+                },
+            ]:
+                code, res_skip = run_cli("stop-hook", "--input-json", json.dumps(non_root_payload))
+                self.assertEqual(code, 0)
+                self.assertEqual(res_skip, {})
+
 
 if __name__ == "__main__":
     unittest.main()
