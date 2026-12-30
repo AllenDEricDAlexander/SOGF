@@ -194,6 +194,16 @@ SOGF operates without daemon processes, network ports, or environment secrets. R
 ./bin/sogf scorecard --ledger examples/sample-ledger.jsonl --root .
 ```
 
+### 3. Generate or Serve the HTML Observability Console
+
+```sh
+# Aggregate .sogf/ledger.jsonl across projects into offline-ready dashboard/index.html
+./bin/sogf dashboard
+
+# Launch a local 127.0.0.1 live observability server with one-click ledger rescanning
+./bin/sogf dashboard --serve --open
+```
+
 ## Skills and Agent Roster
 
 ### Governance Skills (`skills/`)
@@ -224,6 +234,7 @@ SOGF operates without daemon processes, network ports, or environment secrets. R
 ├── plugin.json                # Native Antigravity plugin manifest
 ├── .agents/skills.json        # Workspace auto-discovery config for skills/
 ├── bin/sogf                   # P1 deterministic zero-dependency Python >= 3.11 CLI
+├── dashboard/                 # Zero-dependency HTML observability console (template.html & index.html)
 ├── skills/                    # 5 modular Open Agent Skills + references/ contracts
 ├── agents/                    # 5 Markdown subagents (*.md) + Codex TOML mirrors (codex/*.toml)
 ├── examples/                  # Runnable sample Work Order, Handoff Manifest, and JSONL ledger

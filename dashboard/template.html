@@ -1,0 +1,2090 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SOGF 硅基组织治理可观测台</title>
+  <style>
+    :root {
+      --bg: #F8FAFC;
+      --surface: #FFFFFF;
+      --surface-subtle: #F1F5F9;
+      --surface-active: #E0F2FE;
+      --ink: #0F172A;
+      --ink-secondary: #334155;
+      --ink-muted: #475569;
+      --line: #E2E8F0;
+      --line-strong: #CBD5E1;
+      --accent: #0369A1;
+      --accent-strong: #075985;
+      --accent-soft: #E0F2FE;
+      --ok: #065F46;
+      --ok-bar: #059669;
+      --ok-soft: #ECFDF5;
+      --warn: #92400E;
+      --warn-bar: #D97706;
+      --warn-soft: #FEF3C7;
+      --danger: #991B1B;
+      --danger-bar: #DC2626;
+      --danger-soft: #FEE2E2;
+      --violet: #5B21B6;
+      --violet-soft: #EDE9FE;
+      --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+      --mono: 'JetBrains Mono', 'SF Mono', 'Menlo', 'Consolas', ui-monospace, monospace;
+      --radius: 8px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    html, body {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      overflow-x: hidden;
+    }
+
+    .mono, code, .num {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Single-row 50px precision header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .topbar-inner {
+      max-width: 1440px;
+      margin: 0 auto;
+      min-height: 52px;
+      padding: 8px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand svg {
+      width: 26px;
+      height: 26px;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .brand-divider {
+      color: var(--line-strong);
+      font-weight: 300;
+    }
+
+    .mode-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--surface-subtle);
+      color: var(--ink-secondary);
+      white-space: nowrap;
+    }
+
+    .mode-badge.is-live {
+      background: var(--ok-soft);
+      color: var(--ok);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .meta-stamp {
+      font-size: 12px;
+      color: var(--ink-muted);
+      margin-right: 4px;
+      white-space: nowrap;
+    }
+
+    button, .btn-file {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.2;
+      border: 0;
+      border-radius: 6px;
+      padding: 7px 12px;
+      min-height: 32px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      background: var(--surface-subtle);
+      color: var(--ink-secondary);
+      transition: background-color 140ms var(--ease), color 140ms var(--ease), transform 90ms ease;
+      white-space: nowrap;
+      user-select: none;
+    }
+
+    button:hover, .btn-file:hover {
+      background: #E2E8F0;
+      color: var(--ink);
+    }
+
+    button:active, .btn-file:active {
+      transform: translateY(0.5px);
+    }
+
+    button:focus-visible, .btn-file:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    button.primary {
+      background: var(--ink);
+      color: #FFFFFF;
+    }
+
+    button.primary:hover {
+      background: #1E293B;
+      color: #FFFFFF;
+    }
+
+    button svg, .btn-file svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+
+    /* Main Workspace Layout */
+    .shell {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 16px 24px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* Project Scope Filter Bar */
+    .scope-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .scope-pills {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .scope-pill {
+      padding: 5px 11px;
+      min-height: 32px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .scope-pill:hover {
+      background: var(--surface-subtle);
+      border-color: var(--line-strong);
+    }
+
+    .scope-pill[aria-pressed="true"] {
+      background: var(--accent-strong);
+      border-color: var(--accent-strong);
+      color: #FFFFFF;
+    }
+
+    .scope-pill .pill-count {
+      font-family: var(--mono);
+      font-size: 12px;
+      margin-left: 3px;
+    }
+
+    .filter-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .input-ctl, .select-ctl {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background-color: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 13px;
+    }
+
+    .select-ctl {
+      appearance: none;
+      -webkit-appearance: none;
+      padding-right: 30px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 9px center;
+      background-size: 14px 14px;
+      cursor: pointer;
+    }
+
+    .input-ctl {
+      width: 210px;
+    }
+
+    .input-ctl::placeholder {
+      color: var(--ink-muted);
+      opacity: 1;
+    }
+
+    /* 4D Balanced Scorecard Surface Strip (Surfaces over Borders) */
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .kpi-block {
+      background: var(--surface);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .kpi-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+    }
+
+    .status-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      background: var(--surface-subtle);
+      color: var(--ink-secondary);
+    }
+
+    .status-plain {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+    }
+
+    .status-plain.warn-text {
+      color: var(--warn);
+      font-weight: 600;
+    }
+
+    .status-tag.ok {
+      background: var(--ok-soft);
+      color: var(--ok);
+    }
+
+    .status-tag.warn {
+      background: var(--warn-soft);
+      color: var(--warn);
+    }
+
+    .status-tag.danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .status-tag.info {
+      background: var(--accent-soft);
+      color: var(--accent-strong);
+    }
+
+    .kpi-value-row {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .kpi-value {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 32px;
+      font-weight: 400;
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+    }
+
+    .kpi-target {
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .meter-track {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--surface-subtle);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .meter-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 220ms var(--ease), background-color 180ms ease;
+    }
+
+    .meter-fill.ok { background: var(--ok-bar); }
+    .meter-fill.warn { background: var(--warn-bar); }
+    .meter-fill.danger { background: var(--danger-bar); }
+
+    .kpi-foot {
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Two-Column Asymmetric Main Arena */
+    .arena {
+      display: grid;
+      grid-template-columns: minmax(0, 1.95fr) minmax(320px, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    .surface-pane {
+      background: var(--surface);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+    }
+
+    .rail-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .pane-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--line);
+      flex-wrap: wrap;
+    }
+
+    .pane-title {
+      font-size: 15px;
+      font-weight: 650;
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pane-subtitle {
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    /* Work Order Ledger Table */
+    .wo-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .wo-item {
+      border-bottom: 1px solid var(--line);
+    }
+
+    .wo-item:last-child {
+      border-bottom: 0;
+    }
+
+    .wo-summary {
+      width: 100%;
+      background: transparent;
+      border-radius: 0;
+      padding: 13px 6px;
+      display: grid;
+      grid-template-columns: minmax(170px, 1.3fr) 118px 132px minmax(150px, 1.2fr) 92px 24px;
+      align-items: center;
+      gap: 12px;
+      text-align: left;
+      font-weight: 400;
+      color: var(--ink);
+    }
+
+    .wo-summary:hover {
+      background: var(--bg);
+    }
+
+    .wo-id-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .wo-id {
+      font-family: var(--mono);
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wo-meta {
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tier-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 500;
+      width: fit-content;
+    }
+
+    .tier-badge.monolith-jit {
+      background: var(--surface-subtle);
+      color: var(--ink-secondary);
+    }
+
+    .tier-badge.sod-cell {
+      background: var(--accent-soft);
+      color: var(--accent-strong);
+    }
+
+    .tier-badge.map-reduce-swarm {
+      background: var(--violet-soft);
+      color: var(--violet);
+    }
+
+    .roles-cell {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .role-chip {
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 1px 7px;
+      border-radius: 4px;
+      background: var(--surface-subtle);
+      color: var(--ink-secondary);
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .wo-eff {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      text-align: right;
+    }
+
+    .wo-chevron {
+      color: var(--ink-muted);
+      transition: transform 160ms var(--ease);
+      display: inline-flex;
+      justify-content: center;
+    }
+
+    .wo-item.is-open .wo-chevron {
+      transform: rotate(90deg);
+      color: var(--accent);
+    }
+
+    .wo-detail-wrap {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows 190ms var(--ease);
+    }
+
+    .wo-item.is-open .wo-detail-wrap {
+      grid-template-rows: 1fr;
+    }
+
+    .wo-detail-inner {
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .wo-detail {
+      display: flex;
+      background: var(--bg);
+      border-radius: 6px;
+      padding: 13px 15px;
+      margin: 0 4px 14px;
+      gap: 11px;
+      flex-direction: column;
+    }
+
+    .raci-code {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+    }
+
+    .raci-code.is-gate {
+      color: var(--accent-strong);
+    }
+
+    .raci-duty {
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .raci-chain {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .raci-step {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      background: var(--surface);
+      font-size: 13px;
+      flex-wrap: wrap;
+    }
+
+    .raci-step-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .step-index {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .wo-detail-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+    }
+
+    /* Right Rail: Zero-Based Context Budget & Fleet Health */
+    .budget-summary {
+      padding-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .budget-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .budget-label-line {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 13px;
+    }
+
+    .stacked-bar {
+      display: flex;
+      height: 10px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: var(--surface-subtle);
+      gap: 1px;
+    }
+
+    .seg-index { background: var(--accent); }
+    .seg-body { background: #38BDF8; }
+    .seg-ref { background: #BAE6FD; }
+
+    .legend-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .legend-swatch {
+      width: 9px;
+      height: 9px;
+      border-radius: 2px;
+    }
+
+    .skill-budget-list {
+      display: flex;
+      flex-direction: column;
+      margin-top: 2px;
+    }
+
+    .role-health-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 28px;
+      padding-top: 6px;
+    }
+
+    .ledger-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 9px 2px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+    }
+
+    .skill-budget-list .ledger-row:last-child {
+      border-bottom: 0;
+      padding-bottom: 2px;
+    }
+
+    .ledger-row.is-idle .compact-row-title {
+      font-weight: 500;
+      color: var(--ink-secondary);
+    }
+
+    .ledger-row-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .ledger-row-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .micro-track {
+      width: 100%;
+      height: 3px;
+      border-radius: 999px;
+      background: var(--surface-subtle);
+      overflow: hidden;
+      display: flex;
+      gap: 1px;
+    }
+
+    .micro-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+
+    .micro-fill.ok { background: var(--ok-bar); }
+    .micro-fill.warn { background: var(--warn-bar); }
+    .micro-fill.danger { background: var(--danger-bar); }
+    .micro-fill.muted { background: var(--line-strong); }
+
+    .compact-row-title {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .compact-row-sub {
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .tier-dist-list {
+      padding-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .empty-state {
+      padding: 36px 16px;
+      text-align: center;
+      color: var(--ink-muted);
+      font-size: 13.5px;
+    }
+
+    /* Slide-over Coasean Simulator Drawer */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(15, 23, 42, 0.32);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms var(--ease);
+    }
+
+    .drawer-backdrop.is-open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .drawer {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 51;
+      width: min(460px, 100vw);
+      background: var(--surface);
+      box-shadow: -12px 0 36px rgba(15, 23, 42, 0.12);
+      padding: 18px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+      transform: translateX(102%);
+      transition: transform 220ms var(--ease);
+    }
+
+    .drawer.is-open {
+      transform: translateX(0);
+    }
+
+    .slider-group {
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .slider-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .slider-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .slider-hint {
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .slider-ticks {
+      display: flex;
+      justify-content: space-between;
+      padding: 0 3px;
+      font-size: 11px;
+      line-height: 1;
+      color: var(--ink-muted);
+      user-select: none;
+    }
+
+    .sim-result {
+      background: var(--bg);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .cmd-box {
+      background: var(--ink);
+      color: #F8FAFC;
+      padding: 12px 14px;
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: normal;
+      overflow-wrap: anywhere;
+    }
+
+    /* Toast feedback */
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 24px;
+      z-index: 80;
+      background: var(--ink);
+      color: #FFFFFF;
+      padding: 9px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 150ms ease, transform 150ms ease;
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 1080px) {
+      .kpi-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .arena {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    @media (max-width: 960px) {
+      .role-health-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    @media (max-width: 720px) {
+      .topbar-inner {
+        padding: 6px 14px;
+        min-height: 46px;
+        gap: 8px;
+        flex-wrap: nowrap;
+      }
+      .brand-divider, #mode-badge, #generated-at {
+        display: none;
+      }
+      .brand-title {
+        font-size: 14px;
+      }
+      .topbar-actions {
+        gap: 6px;
+        flex-wrap: nowrap;
+      }
+      .topbar-actions button, .topbar-actions .btn-file {
+        padding: 6px 9px;
+        min-height: 30px;
+        font-size: 12.5px;
+      }
+      .btn-label-long {
+        display: none;
+      }
+      .shell {
+        padding: 12px 14px 32px;
+        gap: 12px;
+      }
+      .scope-bar {
+        gap: 8px;
+      }
+      .scope-pills {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        width: 100%;
+        padding-bottom: 2px;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+      }
+      .scope-pills::-webkit-scrollbar {
+        display: none;
+      }
+      .scope-pill {
+        flex: 0 0 auto;
+      }
+      .filter-controls {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 8px;
+        width: 100%;
+      }
+      .select-ctl {
+        width: 100%;
+        min-width: 0;
+      }
+      .input-ctl {
+        grid-column: 1 / -1;
+        width: 100%;
+      }
+      .input-ctl, .select-ctl {
+        font-size: 16px;
+        height: 36px;
+      }
+      .kpi-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .kpi-block {
+        padding: 11px 12px;
+        gap: 5px;
+      }
+      .kpi-head {
+        font-size: 12px;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .kpi-value {
+        font-size: 22px;
+      }
+      .kpi-target, .kpi-foot {
+        font-size: 12px;
+      }
+      .kpi-foot {
+        flex-direction: column;
+        gap: 2px;
+      }
+      .surface-pane {
+        padding: 14px;
+      }
+      .wo-summary {
+        grid-template-columns: minmax(0, 1fr) auto 18px;
+        row-gap: 6px;
+        padding: 11px 4px;
+      }
+      .wo-col-tier, .wo-col-roles, .wo-eff {
+        grid-column: 1 / -1;
+        text-align: left;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <svg viewBox="0 0 128 128" role="img" aria-label="SOGF 徽标">
+          <rect x="8" y="8" width="112" height="112" rx="24" fill="#0F172A"/>
+          <polygon points="64,24 100,45 100,83 64,104 28,83 28,45" fill="none" stroke="#38BDF8" stroke-width="6" stroke-linejoin="round"/>
+          <line x1="64" y1="24" x2="64" y2="64" stroke="#38BDF8" stroke-width="5"/>
+          <line x1="100" y1="83" x2="64" y2="64" stroke="#38BDF8" stroke-width="5"/>
+          <line x1="28" y1="83" x2="64" y2="64" stroke="#38BDF8" stroke-width="5"/>
+          <circle cx="64" cy="64" r="9" fill="#F8FAFC"/>
+          <circle cx="64" cy="24" r="6" fill="#38BDF8"/>
+          <circle cx="100" cy="45" r="6" fill="#34D399"/>
+          <circle cx="100" cy="83" r="6" fill="#FBBF24"/>
+          <circle cx="64" cy="104" r="6" fill="#F87171"/>
+          <circle cx="28" cy="83" r="6" fill="#A78BFA"/>
+          <circle cx="28" cy="45" r="6" fill="#34D399"/>
+        </svg>
+        <span class="brand-title">SOGF 治理可观测台</span>
+        <span class="brand-divider">/</span>
+        <span id="mode-badge" class="mode-badge">
+          <span id="mode-text">本地快照</span>
+        </span>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="generated-at" class="meta-stamp mono"></span>
+        <button type="button" id="btn-refresh" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          重扫项目台账
+        </button>
+        <label class="btn-file" tabindex="0" role="button" aria-label="载入外部 ledger.jsonl 文件">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          载入 .jsonl
+          <input type="file" id="file-loader" accept=".jsonl,.json" hidden />
+        </label>
+        <button type="button" class="primary" id="btn-open-sim">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <span><span class="btn-label-long">科斯 </span>ΔV 推演</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- Scope & Filter Controls -->
+    <section class="scope-bar" aria-label="项目与工单筛选">
+      <div id="project-pills" class="scope-pills" role="group" aria-label="项目范围"></div>
+      <div class="filter-controls">
+        <select id="filter-tier" class="select-ctl" aria-label="按组织拓扑筛选">
+          <option value="">全部拓扑</option>
+          <option value="monolith-jit">Tier 1 · monolith-jit</option>
+          <option value="sod-cell">Tier 2 · sod-cell</option>
+          <option value="map-reduce-swarm">Tier 3 · map-reduce-swarm</option>
+        </select>
+        <select id="filter-outcome" class="select-ctl" aria-label="按验收结论筛选">
+          <option value="">全部结论</option>
+          <option value="approved_first_pass">一次验收通过</option>
+          <option value="approved_after_rework">返工后通过</option>
+          <option value="andon_blocked">安灯停线拦截</option>
+        </select>
+        <input type="search" id="filter-query" class="input-ctl" placeholder="搜工单号、角色或技能…" aria-label="搜索工单" />
+      </div>
+    </section>
+
+    <!-- 4D Balanced Scorecard Strip -->
+    <section class="kpi-strip" aria-label="四维硅基平衡记分卡">
+      <article class="kpi-block">
+        <div class="kpi-head">
+          <span>一次验收通过率 (FPY)</span>
+          <span id="kpi-fpy-tag" class="status-tag ok">健康</span>
+        </div>
+        <div class="kpi-value-row">
+          <span id="kpi-fpy-val" class="kpi-value">--%</span>
+          <span class="kpi-target">红线 &ge; 70%</span>
+        </div>
+        <div class="meter-track"><div id="kpi-fpy-bar" class="meter-fill ok" style="width:0%"></div></div>
+        <div class="kpi-foot">
+          <span id="kpi-fpy-detail">0 / 0 笔逻辑工单一次通过</span>
+          <span id="kpi-rework-avg" class="mono">均返工 0.00 轮</span>
+        </div>
+      </article>
+
+      <article class="kpi-block">
+        <div class="kpi-head">
+          <span>精益废动作率 (Muda)</span>
+          <span id="kpi-waste-tag" class="status-tag ok">受控</span>
+        </div>
+        <div class="kpi-value-row">
+          <span id="kpi-waste-val" class="kpi-value">--%</span>
+          <span class="kpi-target">阈值 &le; 25%</span>
+        </div>
+        <div class="meter-track"><div id="kpi-waste-bar" class="meter-fill ok" style="width:0%"></div></div>
+        <div class="kpi-foot">
+          <span id="kpi-waste-detail">0 次无效重试 / 0 总动作</span>
+          <span id="kpi-tokens-avg" class="mono">0 tok/单</span>
+        </div>
+      </article>
+
+      <article class="kpi-block">
+        <div class="kpi-head">
+          <span>零基常驻宪章预算</span>
+          <span id="kpi-budget-tag" class="status-tag info">92.4% 延迟披露</span>
+        </div>
+        <div class="kpi-value-row">
+          <span id="kpi-budget-val" class="kpi-value">--</span>
+          <span id="kpi-budget-cap" class="kpi-target">/ 2,000 tok</span>
+        </div>
+        <div class="meter-track"><div id="kpi-budget-bar" class="meter-fill" style="width:0%"></div></div>
+        <div class="kpi-foot">
+          <span id="kpi-budget-detail">AGENTS.md 常驻体积</span>
+          <span id="kpi-lint-badge" class="mono">LINT: PASS</span>
+        </div>
+      </article>
+
+      <article class="kpi-block">
+        <div class="kpi-head">
+          <span>内控防线与安灯拦截</span>
+          <span id="kpi-risk-tag" class="status-tag ok">零越界</span>
+        </div>
+        <div class="kpi-value-row">
+          <span id="kpi-risk-val" class="kpi-value">0</span>
+          <span class="kpi-target">越界 / 安灯停线</span>
+        </div>
+        <div class="meter-track"><div id="kpi-risk-bar" class="meter-fill ok" style="width:100%"></div></div>
+        <div class="kpi-foot">
+          <span id="kpi-andon-detail">安灯停线 0 笔</span>
+          <span id="kpi-pip-count" class="mono">PIP 告警 0 项</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- Main Two-Column Arena -->
+    <section class="arena">
+      <!-- Left: Logical Work Order & RACI Execution Timeline -->
+      <div class="surface-pane">
+        <div class="pane-header">
+          <div>
+            <h2 class="pane-title">逻辑工单与 RACI 协同台账</h2>
+          </div>
+          <span id="wo-count-label" class="pane-subtitle">点击任一工单展开多角色执行链路与 SECI 诊断</span>
+        </div>
+        <div id="wo-list" class="wo-list" role="list"></div>
+      </div>
+
+      <!-- Right Rail: Context FinOps Gauge + Fleet PIP & Asset Health -->
+      <aside class="rail-stack" aria-label="预算刻度与资产健康">
+        <div class="surface-pane">
+          <div class="pane-header">
+            <h2 class="pane-title">渐进式披露与技能 Token 账本</h2>
+            <span id="disclosure-ratio" class="status-tag info mono">--%</span>
+          </div>
+          <div class="budget-summary">
+            <div class="budget-row">
+              <div class="budget-label-line">
+                <span>挂载索引 vs 按需正文/参考</span>
+                <span id="skill-tokens-total" class="mono">-- tok</span>
+              </div>
+              <div class="stacked-bar" aria-hidden="true">
+                <div id="bar-seg-index" class="seg-index" style="width:8%"></div>
+                <div id="bar-seg-body" class="seg-body" style="width:62%"></div>
+                <div id="bar-seg-ref" class="seg-ref" style="width:30%"></div>
+              </div>
+              <div class="legend-row">
+                <span class="legend-item"><i class="legend-swatch seg-index"></i>常驻索引 (<span id="leg-index" class="mono">0</span>)</span>
+                <span class="legend-item"><i class="legend-swatch seg-body"></i>SKILL 正文 (<span id="leg-body" class="mono">0</span>)</span>
+                <span class="legend-item"><i class="legend-swatch seg-ref"></i>References (<span id="leg-ref" class="mono">0</span>)</span>
+              </div>
+            </div>
+            <div id="skill-budget-list" class="skill-budget-list"></div>
+          </div>
+        </div>
+
+        <div class="surface-pane">
+          <div class="pane-header">
+            <h2 class="pane-title">科斯拓扑分布与编制校验</h2>
+            <span id="so-parity-badge" class="status-tag ok mono">双格式对齐</span>
+          </div>
+          <div id="tier-dist-list" class="tier-dist-list"></div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- Full-Width Bottom Diagnostic Matrix: All Active Roles & PIP Radar -->
+    <section class="surface-pane" aria-label="硅基角色绩效与 PIP 雷达">
+      <div class="pane-header">
+        <div>
+          <h2 class="pane-title">硅基角色绩效与 PIP 雷达</h2>
+        </div>
+        <span id="active-roles-count" class="pane-subtitle mono">0 个活跃角色</span>
+      </div>
+      <div id="role-health-list" class="role-health-grid"></div>
+    </section>
+  </main>
+
+  <!-- Slide-Over Coasean Dispatch Simulator -->
+  <div id="sim-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
+  <aside id="sim-drawer" class="drawer" aria-label="科斯交易成本派单推演器" aria-hidden="true">
+    <div class="pane-header">
+      <h2 class="pane-title">科斯交易成本 (ΔV) 派单推演</h2>
+      <button type="button" id="btn-close-sim">关闭</button>
+    </div>
+    <p class="slider-hint">
+      依据 <code>bin/sogf dispatch</code> 确定性公式核算拆分收益与序列化交接税，防止形式主义多智能体群聊。
+    </p>
+
+    <div class="slider-group">
+      <label class="slider-field">
+        <span class="slider-head"><span>任务标题</span></span>
+        <input type="text" id="sim-title" class="input-ctl" style="width:100%" value="跨模块鉴权与会话轮换重构" />
+      </label>
+
+      <label class="slider-field">
+        <span class="slider-head">
+          <span>1. 状态耦合度 (Coupling)</span>
+          <span id="val-coupling" class="mono">2 / 5</span>
+        </span>
+        <input type="range" id="rng-coupling" min="1" max="5" step="1" value="2" />
+        <div class="slider-ticks mono" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
+        <span class="slider-hint">越高代表共享上下文推理越紧密（惩罚交接税 1.8×）</span>
+      </label>
+
+      <label class="slider-field">
+        <span class="slider-head">
+          <span>2. 上下文污染度 (Pollution)</span>
+          <span id="val-pollution" class="mono">4 / 5</span>
+        </span>
+        <input type="range" id="rng-pollution" min="1" max="5" step="1" value="4" />
+        <div class="slider-ticks mono" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
+        <span class="slider-hint">代码考古、大体量日志或跨文档检索噪音（权重 1.4×）</span>
+      </label>
+
+      <label class="slider-field">
+        <span class="slider-head">
+          <span>3. 爆炸半径与不可逆风险 (Blast Radius)</span>
+          <span id="val-blast" class="mono">4 / 5</span>
+        </span>
+        <input type="range" id="rng-blast" min="1" max="5" step="1" value="4" />
+        <div class="slider-ticks mono" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
+        <span class="slider-hint">&ge; 3 强制开启二道防线 Maker &ne; Checker 独立冷核验</span>
+      </label>
+
+      <label class="slider-field">
+        <span class="slider-head">
+          <span>4. 水平并行分片度 (Parallelism)</span>
+          <span id="val-parallel" class="mono">2 / 5</span>
+        </span>
+        <input type="range" id="rng-parallel" min="1" max="5" step="1" value="2" />
+        <div class="slider-ticks mono" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
+        <span class="slider-hint">&ge; 4 且耦合 &le; 3 时升级为分片特种部队 (WIP &le; 5)</span>
+      </label>
+    </div>
+
+    <div class="sim-result">
+      <div class="budget-label-line">
+        <span>路由结论</span>
+        <span id="sim-tier-badge" class="tier-badge sod-cell">sod-cell</span>
+      </div>
+      <div class="budget-label-line">
+        <span>净拆分价值 <code class="mono">ΔV = B_split - C_tx</code></span>
+        <strong id="sim-delta" class="mono">+4.50</strong>
+      </div>
+      <div class="budget-label-line" style="font-size:12.5px;color:var(--ink-muted)">
+        <span id="sim-formula-detail">收益 8.80 − 交易成本 4.30</span>
+        <span id="sim-wip" class="mono">推荐并发 WIP: 3</span>
+      </div>
+      <div id="sim-roles" class="roles-cell" style="padding-top:4px"></div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div class="budget-label-line">
+        <span style="font-size:12.5px;font-weight:600">一键派单命令</span>
+        <button type="button" id="btn-copy-sim">复制命令</button>
+      </div>
+      <pre id="sim-cmd" class="cmd-box"></pre>
+    </div>
+  </aside>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- Embedded SOGF Telemetry Snapshot (Auto-refreshed by `sogf dashboard`) -->
+  <script id="sogf-telemetry-data" type="application/json">__SOGF_SNAPSHOT_JSON__</script>
+
+  <script>
+    (function () {
+      const OUTCOME_LABELS = {
+        approved_first_pass: { text: '一次通过', cls: 'ok' },
+        approved_after_rework: { text: '返工通过', cls: 'warn' },
+        andon_blocked: { text: '安灯停线', cls: 'danger' }
+      };
+
+      function parseSnapshot() {
+        const el = document.getElementById('sogf-telemetry-data');
+        if (!el) return null;
+        try {
+          return JSON.parse(el.textContent);
+        } catch (_e) {
+          return null;
+        }
+      }
+
+      let state = {
+        snapshot: parseSnapshot() || {
+          generated_at: new Date().toISOString(),
+          mode: 'static',
+          lint: { status: 'PASS', skills_count: 5, agents_md_count: 5, agents_toml_count: 5, issues: [] },
+          context_budget: {
+            status: 'HEALTHY',
+            always_on_charter: { bytes: 5817, estimated_tokens: 1455, token_cap: 2000 },
+            skills_finops: { mounted_index_tokens: 575, deferred_body_and_ref_tokens: 6973, progressive_disclosure_ratio: 0.924, skills: [] }
+          },
+          records: []
+        },
+        project: 'ALL_REAL',
+        tier: '',
+        outcome: '',
+        query: '',
+        openOrders: new Set()
+      };
+
+      function notify(msg) {
+        const t = document.getElementById('toast');
+        t.textContent = msg;
+        t.classList.add('is-visible');
+        clearTimeout(notify._timer);
+        notify._timer = setTimeout(() => t.classList.remove('is-visible'), 2200);
+      }
+
+      function copyText(txt, label) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(() => notify('已复制' + (label ? '：' + label : '')));
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = txt;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+          notify('已复制' + (label ? '：' + label : ''));
+        }
+      }
+
+      function baseOrderId(rawId) {
+        const str = String(rawId || 'WO-UNKNOWN');
+        const idx = str.lastIndexOf(':');
+        if (idx > 0 && /^\d+$/.test(str.slice(idx + 1))) {
+          return str.slice(0, idx);
+        }
+        return str;
+      }
+
+      function aggregateLogicalOrders(records) {
+        const map = new Map();
+        for (const r of records) {
+          const project = r.project || 'default';
+          const logicalId = baseOrderId(r.work_order_id);
+          const key = project + '::' + logicalId;
+          if (!map.has(key)) {
+            map.set(key, {
+              key,
+              project,
+              is_example: Boolean(r.is_example),
+              work_order_id: logicalId,
+              timestamp: r.timestamp || '',
+              tier: r.tier || 'monolith-jit',
+              outcome: r.outcome || 'approved_first_pass',
+              rework_rounds: Number(r.rework_rounds || 0),
+              tokens: 0,
+              waste_actions: 0,
+              total_actions: 0,
+              scope_violations: 0,
+              roles: [],
+              skills: [],
+              steps: []
+            });
+          }
+          const g = map.get(key);
+          if ((r.timestamp || '') > g.timestamp) g.timestamp = r.timestamp;
+          if (r.outcome === 'andon_blocked') g.outcome = 'andon_blocked';
+          else if (r.outcome === 'approved_after_rework' && g.outcome !== 'andon_blocked') {
+            g.outcome = 'approved_after_rework';
+          }
+          g.rework_rounds = Math.max(g.rework_rounds, Number(r.rework_rounds || 0));
+          g.tokens += Number(r.tokens || 0);
+          g.waste_actions += Number(r.waste_actions || 0);
+          // Multi-role post-eval puts primary action count on index 0 and 1 on helper rows;
+          // only add helper actions if > 1 or first step
+          const stepActions = Number(r.total_actions || 0);
+          if (g.steps.length === 0 || stepActions > 1) {
+            g.total_actions += Math.max(stepActions, Number(r.waste_actions || 0), 1);
+          }
+          g.scope_violations += Number(r.scope_violations || 0);
+          if (r.role && !g.roles.includes(r.role)) g.roles.push(r.role);
+          if (r.skill && !g.skills.includes(r.skill)) g.skills.push(r.skill);
+          g.steps.push(r);
+        }
+        return Array.from(map.values()).sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+      }
+
+      function formatTime(iso) {
+        if (!iso) return '--';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return iso;
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+
+      function escapeHtml(s) {
+        return String(s ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function inferRaciMeta(role, idx, totalSteps, tier) {
+        const r = String(role || '').toLowerCase();
+        if (r.includes('checker') || r.includes('reviewer') || r.includes('qa-') || r === 'qa') {
+          return { code: '[Gate]', duty: '二道防线冷核验', isGate: true };
+        }
+        if (r.includes('auditor')) {
+          return { code: '[3rd]', duty: '三道防线审计', isGate: true };
+        }
+        if (r.includes('scout') || r.includes('research') || r.includes('analyst')) {
+          return { code: '[C]', duty: '只读情报探针', isGate: false };
+        }
+        if (r.includes('orchestrator') || r.includes('coordinator') || r.includes('primary') || r.includes('main-')) {
+          if (tier === 'monolith-jit' && totalSteps === 1) {
+            return { code: '[A/R]', duty: '主控直执', isGate: false };
+          }
+          return { code: idx === 0 ? '[A/R]' : '[A]', duty: '追责主控编排', isGate: false };
+        }
+        if (tier === 'monolith-jit' && idx === 0) {
+          return { code: '[A/R]', duty: '主控直执', isGate: false };
+        }
+        return { code: '[R]', duty: '受限路径执行', isGate: false };
+      }
+
+      function render() {
+        const snap = state.snapshot;
+        const allRecords = snap.records || [];
+        const realRecords = allRecords.filter((r) => !r.is_example);
+        const hasReal = realRecords.length > 0;
+
+        if (state.project === 'ALL_REAL' && !hasReal) {
+          state.project = 'ALL';
+        }
+
+        // Header stamp
+        const genEl = document.getElementById('generated-at');
+        genEl.textContent = snap.generated_at ? '快照 ' + formatTime(snap.generated_at) : '';
+
+        // Project pills
+        const allOrders = aggregateLogicalOrders(allRecords);
+        const realOrders = allOrders.filter((o) => !o.is_example);
+        const projectCounts = new Map();
+        for (const o of allOrders) {
+          projectCounts.set(o.project, {
+            count: (projectCounts.get(o.project)?.count || 0) + 1,
+            is_example: o.is_example
+          });
+        }
+
+        const pillsContainer = document.getElementById('project-pills');
+        const pillDefs = [];
+        if (hasReal) {
+          pillDefs.push({ id: 'ALL_REAL', label: '全部实盘项目', count: realOrders.length });
+        }
+        for (const [proj, info] of projectCounts.entries()) {
+          if (!info.is_example) {
+            pillDefs.push({ id: proj, label: proj, count: info.count });
+          }
+        }
+        for (const [proj, info] of projectCounts.entries()) {
+          if (info.is_example) {
+            pillDefs.push({ id: proj, label: proj + ' (示例)', count: info.count });
+          }
+        }
+        if (allOrders.length > realOrders.length && hasReal) {
+          pillDefs.push({ id: 'ALL', label: '含示例全部', count: allOrders.length });
+        }
+
+        pillsContainer.innerHTML = pillDefs
+          .map(
+            (p) =>
+              `<button type="button" class="scope-pill" data-proj="${escapeHtml(p.id)}" aria-pressed="${
+                state.project === p.id
+              }">${escapeHtml(p.label)} <span class="pill-count">${p.count}</span></button>`
+          )
+          .join('');
+
+        pillsContainer.querySelectorAll('button[data-proj]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.project = btn.getAttribute('data-proj');
+            render();
+          });
+        });
+
+        // Filter logical orders
+        const scopedOrders = allOrders.filter((o) => {
+          if (state.project === 'ALL_REAL' && o.is_example) return false;
+          if (state.project !== 'ALL_REAL' && state.project !== 'ALL' && o.project !== state.project) return false;
+          if (state.tier && o.tier !== state.tier) return false;
+          if (state.outcome && o.outcome !== state.outcome) return false;
+          if (state.query) {
+            const q = state.query.toLowerCase();
+            const hay = [o.work_order_id, o.project, o.tier, ...o.roles, ...o.skills].join(' ').toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        // Compute 4D KPIs over scopedOrders
+        const total = scopedOrders.length;
+        const fpyHits = scopedOrders.filter((o) => o.outcome === 'approved_first_pass').length;
+        const andonHits = scopedOrders.filter((o) => o.outcome === 'andon_blocked').length;
+        const reworkSum = scopedOrders.reduce((s, o) => s + o.rework_rounds, 0);
+        const wasteSum = scopedOrders.reduce((s, o) => s + o.waste_actions, 0);
+        const actionsSum = scopedOrders.reduce((s, o) => s + Math.max(o.total_actions, 1), 0);
+        const tokensSum = scopedOrders.reduce((s, o) => s + o.tokens, 0);
+        const violationsSum = scopedOrders.reduce((s, o) => s + o.scope_violations, 0);
+
+        const fpyPct = total ? (fpyHits / total) * 100 : 100;
+        const wastePct = actionsSum ? (wasteSum / actionsSum) * 100 : 0;
+        const avgRework = total ? reworkSum / total : 0;
+        const avgTokens = total ? Math.round(tokensSum / total) : 0;
+
+        // KPI 1: FPY
+        document.getElementById('kpi-fpy-val').textContent = total ? fpyPct.toFixed(1) + '%' : '--%';
+        const fpyCls = !total || fpyPct >= 75 ? 'ok' : fpyPct >= 70 ? 'warn' : 'danger';
+        const fpyTag = document.getElementById('kpi-fpy-tag');
+        fpyTag.className = fpyCls === 'danger' || fpyCls === 'warn' ? 'status-tag ' + fpyCls : 'status-plain';
+        fpyTag.textContent = !total ? '待采样' : fpyPct >= 75 ? '达标' : fpyPct >= 70 ? '临界' : '低于红线';
+        const fpyBar = document.getElementById('kpi-fpy-bar');
+        fpyBar.className = 'meter-fill ' + fpyCls;
+        fpyBar.style.width = (total ? Math.min(100, fpyPct) : 0) + '%';
+        document.getElementById('kpi-fpy-detail').textContent = `${fpyHits} / ${total} 笔逻辑工单一次通过`;
+        document.getElementById('kpi-rework-avg').textContent = `均返工 ${avgRework.toFixed(2)} 轮`;
+
+        // KPI 2: Waste
+        document.getElementById('kpi-waste-val').textContent = total ? wastePct.toFixed(1) + '%' : '--%';
+        const wasteCls = wastePct <= 15 ? 'ok' : wastePct <= 25 ? 'warn' : 'danger';
+        const wasteTag = document.getElementById('kpi-waste-tag');
+        wasteTag.className = wasteCls === 'ok' ? 'status-plain' : 'status-tag ' + wasteCls;
+        wasteTag.textContent = wastePct <= 15 ? '受控' : wastePct <= 25 ? '接近阈值' : '需提炼 P1';
+        const wasteBar = document.getElementById('kpi-waste-bar');
+        wasteBar.className = 'meter-fill ' + wasteCls;
+        wasteBar.style.width = Math.min(100, wastePct * 2) + '%';
+        document.getElementById('kpi-waste-detail').textContent = `${wasteSum} 次废动作 / ${actionsSum} 总动作`;
+        document.getElementById('kpi-tokens-avg').textContent = avgTokens > 0 ? `均 ${avgTokens.toLocaleString()} tok` : '轻量台账模式';
+
+        // KPI 3: Context Budget
+        const cb = snap.context_budget || {};
+        const charter = cb.always_on_charter || { estimated_tokens: 0, token_cap: 2000 };
+        const finops = cb.skills_finops || { mounted_index_tokens: 0, deferred_body_and_ref_tokens: 0, progressive_disclosure_ratio: 0, skills: [] };
+        const ratioPct = ((finops.progressive_disclosure_ratio || 0) * 100).toFixed(1);
+        const charterPct = Math.min(100, ((charter.estimated_tokens || 0) / (charter.token_cap || 2000)) * 100);
+        document.getElementById('kpi-budget-val').textContent = (charter.estimated_tokens || 0).toLocaleString();
+        document.getElementById('kpi-budget-cap').textContent = `/ ${(charter.token_cap || 2000).toLocaleString()} tok`;
+        const budgetTag = document.getElementById('kpi-budget-tag');
+        budgetTag.className = 'status-plain mono';
+        budgetTag.textContent = `${ratioPct}% 延迟披露`;
+        const budgetBar = document.getElementById('kpi-budget-bar');
+        budgetBar.className = 'meter-fill ' + (charterPct <= 85 ? 'ok' : 'warn');
+        budgetBar.style.width = charterPct + '%';
+        const lintOk = (snap.lint?.status || 'PASS') === 'PASS';
+        document.getElementById('kpi-lint-badge').textContent = lintOk ? 'LINT: PASS' : 'LINT: FAIL';
+
+        // Role health & PIP calculation
+        const roleStats = new Map();
+        for (const o of scopedOrders) {
+          for (const role of o.roles) {
+            if (!roleStats.has(role)) {
+              roleStats.set(role, { role, runs: 0, fpy: 0, rework: 0, waste: 0, actions: 0 });
+            }
+            const rs = roleStats.get(role);
+            rs.runs += 1;
+            if (o.outcome === 'approved_first_pass') rs.fpy += 1;
+            if (o.rework_rounds > 0) rs.rework += 1;
+          }
+          for (const st of o.steps) {
+            if (st.role && roleStats.has(st.role)) {
+              roleStats.get(st.role).waste += Number(st.waste_actions || 0);
+              roleStats.get(st.role).actions += Math.max(Number(st.total_actions || 1), 1);
+            }
+          }
+        }
+
+        const roleList = Array.from(roleStats.values())
+          .map((r) => {
+            const fpyRatio = r.fpy / Math.max(r.runs, 1);
+            const wasteRatio = r.waste / Math.max(r.actions, 1);
+            const lowFpy = fpyRatio < 0.7;
+            const highWaste = wasteRatio > 0.25;
+            const isPip = r.runs >= 3 && (lowFpy || highWaste);
+            const needsWatch = !isPip && (r.rework > 0 || lowFpy || highWaste);
+            return { ...r, fpyRatio, wasteRatio, lowFpy, highWaste, isPip, needsWatch };
+          })
+          .sort((a, b) => {
+            if (a.isPip !== b.isPip) return a.isPip ? -1 : 1;
+            if (a.needsWatch !== b.needsWatch) return a.needsWatch ? -1 : 1;
+            if (a.fpyRatio !== b.fpyRatio) return a.fpyRatio - b.fpyRatio;
+            return b.runs - a.runs || a.role.localeCompare(b.role);
+          });
+        const pipRoles = roleList.filter((r) => r.isPip);
+
+        // KPI 4: Risk & Internal Control
+        const reworkOrders = scopedOrders.filter((o) => o.rework_rounds > 0).length;
+        const hardIncidents = violationsSum + andonHits;
+        document.getElementById('kpi-risk-val').textContent = String(hardIncidents);
+        const riskTag = document.getElementById('kpi-risk-tag');
+        riskTag.className = hardIncidents === 0 ? 'status-plain' : 'status-tag danger';
+        riskTag.textContent = hardIncidents === 0 ? `二道防线拦截 ${reworkOrders} 笔` : `越界 ${violationsSum} · 安灯 ${andonHits}`;
+        const riskBar = document.getElementById('kpi-risk-bar');
+        riskBar.className = 'meter-fill ' + (hardIncidents === 0 ? 'ok' : 'danger');
+        document.getElementById('kpi-andon-detail').textContent = `返工闭环 ${reworkOrders} 笔 · 直通 ${fpyHits} 笔`;
+        document.getElementById('kpi-pip-count').textContent =
+          pipRoles.length > 0 ? `PIP 角色 ${pipRoles.length} 个` : 'PIP 0 个 (满3单触发)';
+
+        // Render Work Order List
+        document.getElementById('wo-count-label').textContent =
+          `共 ${scopedOrders.length} 笔逻辑工单（聚合自 ${scopedOrders.reduce((s, o) => s + o.steps.length, 0)} 条角色台账）`;
+
+        const woContainer = document.getElementById('wo-list');
+        if (scopedOrders.length === 0) {
+          woContainer.innerHTML = `<div class="empty-state">当前筛选条件下暂无工单记录。可切换顶部项目范围，或拖入任意 <code>.sogf/ledger.jsonl</code>。</div>`;
+        } else {
+          // Auto-open first anomalous order (or newest order when all healthy)
+          if (state.openOrders.size === 0 && scopedOrders[0]) {
+            const focusOrder =
+              scopedOrders.find((o) => o.outcome === 'andon_blocked' || o.scope_violations > 0 || o.rework_rounds > 0) ||
+              scopedOrders[0];
+            state.openOrders.add(focusOrder.key);
+          }
+          woContainer.innerHTML = scopedOrders
+            .map((o) => {
+              const out = OUTCOME_LABELS[o.outcome] || { text: String(o.outcome || 'unknown'), cls: 'info' };
+              const safeOutText = escapeHtml(out.text);
+              const isOpen = state.openOrders.has(o.key);
+              const oWastePct = ((o.waste_actions / Math.max(o.total_actions, 1)) * 100).toFixed(1);
+              const a3Cmd = `sogf scorecard --ledger ${o.project === 'SOGF-example' ? 'examples/sample-ledger.jsonl' : '.sogf/ledger.jsonl'}`;
+              const noteRecord = o.steps.find((st) => st.summary || st.notes || st.title);
+              const noteText = noteRecord ? String(noteRecord.summary || noteRecord.notes || noteRecord.title) : '';
+              const footerSummary =
+                o.outcome === 'andon_blocked'
+                  ? `安灯停线升级：返工 ${o.rework_rounds} 轮 · 越界 ${o.scope_violations} 次 — 需 P4 拆解工单并执行 SECI A3 根因复盘`
+                  : o.rework_rounds > 0 || o.scope_violations > 0
+                    ? `归因摘要：二道防线冷核验拦截 ${o.rework_rounds} 轮返工后闭环 · 累计 ${o.total_actions} 次动作（废动作 ${o.waste_actions} 次，${oWastePct}%）`
+                    : `归因摘要：${o.steps.length} 节点首轮直通交付 · 累计 ${o.total_actions} 次动作（废动作 ${o.waste_actions} 次，${oWastePct}%）`;
+              return `
+                <div class="wo-item ${isOpen ? 'is-open' : ''}" data-wo="${escapeHtml(o.key)}" role="listitem">
+                  <button type="button" class="wo-summary" aria-expanded="${isOpen}">
+                    <div class="wo-id-cell">
+                      <span class="wo-id" title="${escapeHtml(o.work_order_id)}">${escapeHtml(o.work_order_id)}</span>
+                      <span class="wo-meta">
+                        <span>${escapeHtml(o.project)}</span>
+                        <span>·</span>
+                        <span class="mono">${escapeHtml(formatTime(o.timestamp))}</span>
+                      </span>
+                    </div>
+                    <div class="wo-col-tier">
+                      <span class="tier-badge ${escapeHtml(o.tier)}">${escapeHtml(o.tier)}</span>
+                    </div>
+                    <div>
+                      ${
+                        o.outcome === 'andon_blocked'
+                          ? `<span class="status-tag danger">${safeOutText}</span>`
+                          : o.rework_rounds > 0
+                            ? `<span class="status-plain warn-text">${safeOutText} · ${o.rework_rounds}轮</span>`
+                            : `<span class="status-plain">${safeOutText}</span>`
+                      }
+                    </div>
+                    <div class="roles-cell wo-col-roles">
+                      ${o.roles.slice(0, 3).map((r) => `<span class="role-chip">${escapeHtml(r)}</span>`).join('')}
+                      ${o.roles.length > 3 ? `<span class="role-chip">+${o.roles.length - 3}</span>` : ''}
+                    </div>
+                    <div class="wo-eff" title="废动作 ${o.waste_actions} / 总动作 ${o.total_actions}">
+                      废动作 ${oWastePct}%
+                    </div>
+                    <span class="wo-chevron" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                    </span>
+                  </button>
+                  <div class="wo-detail-wrap">
+                    <div class="wo-detail-inner">
+                      <div class="wo-detail">
+                        <div class="raci-chain">
+                          ${o.steps
+                            .map((st, idx) => {
+                              const raci = inferRaciMeta(st.role, idx, o.steps.length, o.tier);
+                              const stepRight =
+                                st.total_actions > 1 || st.waste_actions > 0
+                                  ? `动作 ${st.total_actions} · 废 ${st.waste_actions}`
+                                  : raci.isGate
+                                    ? o.rework_rounds > 0
+                                      ? `冷核验拦截 ${o.rework_rounds} 轮后放行`
+                                      : '二道防线一次放行'
+                                    : `${raci.duty}完成`;
+                              return `
+                            <div class="raci-step">
+                              <div class="raci-step-left">
+                                <span class="step-index">#${idx + 1}</span>
+                                <span class="raci-code mono ${raci.isGate ? 'is-gate' : ''}">${escapeHtml(raci.code)}</span>
+                                <strong class="mono">${escapeHtml(st.role || 'primary-agent')}</strong>
+                                <span class="raci-duty">${escapeHtml(raci.duty)}</span>
+                                ${st.skill ? `<span class="role-chip">skill: ${escapeHtml(st.skill)}</span>` : ''}
+                              </div>
+                              <span class="mono" style="font-size:12px;color:var(--ink-muted)">
+                                ${escapeHtml(stepRight)}${st.tokens > 0 ? ` · ${Number(st.tokens).toLocaleString()} tok` : ''}
+                              </span>
+                            </div>`;
+                            })
+                            .join('')}
+                        </div>
+                        <div class="wo-detail-footer">
+                          <span>
+                            ${escapeHtml(footerSummary)}${noteText ? ` · 备注：${escapeHtml(noteText)}` : ''}
+                          </span>
+                          <button type="button" class="btn-copy-a3" data-cmd="${escapeHtml(a3Cmd)}">复制记分卡命令</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('');
+
+          woContainer.querySelectorAll('.wo-item').forEach((item) => {
+            const key = item.getAttribute('data-wo');
+            const summaryBtn = item.querySelector('.wo-summary');
+            summaryBtn.addEventListener('click', () => {
+              if (state.openOrders.has(key)) state.openOrders.delete(key);
+              else state.openOrders.add(key);
+              render();
+            });
+          });
+
+          woContainer.querySelectorAll('.btn-copy-a3').forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              copyText(btn.getAttribute('data-cmd'), '记分卡审计命令');
+            });
+          });
+        }
+
+        // Right Rail 1: Context Budget Breakdown
+        const discEl = document.getElementById('disclosure-ratio');
+        discEl.className = 'status-plain mono';
+        discEl.textContent = `${ratioPct}% 按需加载`;
+        const idxTok = finops.mounted_index_tokens || 0;
+        const skillsArr = finops.skills || [];
+        const bodyTok = skillsArr.reduce((s, k) => s + (k.skill_md_body_tokens || 0), 0);
+        const refTok = skillsArr.reduce((s, k) => s + (k.deferred_reference_tokens || 0), 0);
+        const sumSkillTok = Math.max(idxTok + bodyTok + refTok, 1);
+
+        document.getElementById('skill-tokens-total').textContent = `总计 ${(idxTok + bodyTok + refTok).toLocaleString()} tok`;
+        document.getElementById('bar-seg-index').style.width = ((idxTok / sumSkillTok) * 100).toFixed(1) + '%';
+        document.getElementById('bar-seg-body').style.width = ((bodyTok / sumSkillTok) * 100).toFixed(1) + '%';
+        document.getElementById('bar-seg-ref').style.width = ((refTok / sumSkillTok) * 100).toFixed(1) + '%';
+        document.getElementById('leg-index').textContent = idxTok + ' tok';
+        document.getElementById('leg-body').textContent = bodyTok + ' tok';
+        document.getElementById('leg-ref').textContent = refTok + ' tok';
+
+        const skillCounts = new Map();
+        for (const o of scopedOrders) {
+          for (const sk of o.skills) {
+            for (const part of String(sk).split(',')) {
+              const clean = part.trim();
+              if (clean) skillCounts.set(clean, (skillCounts.get(clean) || 0) + 1);
+            }
+          }
+        }
+
+        const maxSkillTok = Math.max(
+          1,
+          ...skillsArr.map((k) => (k.index_tokens || 0) + (k.skill_md_body_tokens || 0) + (k.deferred_reference_tokens || 0))
+        );
+
+        document.getElementById('skill-budget-list').innerHTML = skillsArr
+          .map((sk) => {
+            const hits = skillCounts.get(sk.skill) || 0;
+            const skTotal = (sk.index_tokens || 0) + (sk.skill_md_body_tokens || 0) + (sk.deferred_reference_tokens || 0);
+            const scalePct = Math.max(6, Math.round((skTotal / maxSkillTok) * 100));
+            return `
+              <div class="ledger-row ${hits === 0 ? 'is-idle' : ''}">
+                <div class="ledger-row-top">
+                  <span class="compact-row-title">${escapeHtml(sk.skill)}</span>
+                  <span class="status-plain mono" style="${hits > 0 ? 'color:var(--accent-strong);font-weight:600' : ''}">激活 ${hits} 次</span>
+                </div>
+                <div class="micro-track" aria-hidden="true">
+                  <div class="micro-fill ${hits > 0 ? '' : 'muted'}" style="width:${scalePct}%"></div>
+                </div>
+                <div class="ledger-row-meta mono">
+                  <span>索引 ${sk.index_tokens} · 正文 ${sk.skill_md_body_tokens} · 参考 ${sk.deferred_reference_tokens} tok</span>
+                  <span>${skTotal.toLocaleString()} tok</span>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        // Bottom Diagnostic Matrix: Full Role Health & PIP Radar (aligned with bin/sogf:676)
+        const watchCount = roleList.filter((r) => r.needsWatch).length;
+        document.getElementById('active-roles-count').textContent =
+          `${roleList.length} 个活跃角色 · PIP ${pipRoles.length} 个 · 待观察 ${watchCount} 个（满 3 单且 FPY<70% 或废动作>25% 触发 PIP）`;
+        document.getElementById('role-health-list').innerHTML = roleList.length
+          ? roleList
+              .map((r) => {
+                const rFpyPct = Math.round(r.fpyRatio * 100);
+                const rWastePct = (r.wasteRatio * 100).toFixed(1);
+                const barCls = r.isPip ? 'danger' : r.needsWatch ? 'warn' : 'ok';
+                const pipReason = r.lowFpy && r.highWaste ? `FPY ${rFpyPct}% · 废 ${rWastePct}%` : r.highWaste ? `废动作 ${rWastePct}%` : `FPY ${rFpyPct}%`;
+                return `
+                  <div class="ledger-row">
+                    <div class="ledger-row-top">
+                      <span class="compact-row-title">${escapeHtml(r.role)}</span>
+                      ${
+                        r.isPip
+                          ? `<span class="status-tag danger mono">PIP · ${pipReason}</span>`
+                          : r.needsWatch
+                            ? `<span class="status-plain warn-text mono">观察 · FPY ${rFpyPct}%</span>`
+                            : `<span class="status-plain mono">FPY ${rFpyPct}%</span>`
+                      }
+                    </div>
+                    <div class="micro-track" aria-hidden="true">
+                      <div class="micro-fill ${barCls}" style="width:${Math.max(4, rFpyPct)}%"></div>
+                    </div>
+                    <div class="ledger-row-meta">
+                      <span>参与 ${r.runs} 单 · 一次通过 ${r.fpy} 单${r.rework > 0 ? ` · 返工 ${r.rework} 单` : ''}</span>
+                      <span class="mono">废动作 ${rWastePct}%</span>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+          : `<div class="empty-state" style="padding:14px;grid-column:1/-1">暂无角色激活记录</div>`;
+
+        // Right Rail 3: Topology Distribution & Governance Parity
+        const tierDefs = [
+          { id: 'monolith-jit', name: 'Tier 1 · monolith-jit (单兵直出)' },
+          { id: 'sod-cell', name: 'Tier 2 · sod-cell (权责分离小组)' },
+          { id: 'map-reduce-swarm', name: 'Tier 3 · map-reduce-swarm (分片集群)' }
+        ];
+        const lint = snap.lint || {};
+        const parityBadge = document.getElementById('so-parity-badge');
+        parityBadge.className = lintOk ? 'status-plain mono' : 'status-tag danger mono';
+        parityBadge.textContent = lintOk
+          ? `${lint.agents_md_count || 5} MD = ${lint.agents_toml_count || 5} TOML`
+          : '编制告警';
+
+        document.getElementById('tier-dist-list').innerHTML = tierDefs
+          .map((td) => {
+            const cnt = scopedOrders.filter((o) => o.tier === td.id).length;
+            const pct = total ? Math.round((cnt / total) * 100) : 0;
+            return `
+              <div class="budget-row">
+                <div class="budget-label-line">
+                  <span style="font-size:12.5px">${escapeHtml(td.name)}</span>
+                  <span class="mono" style="font-size:12.5px">${cnt} 单 (${pct}%)</span>
+                </div>
+                <div class="meter-track"><div class="meter-fill" style="width:${pct}%"></div></div>
+              </div>
+            `;
+          })
+          .join('');
+      }
+
+      // Coasean Dispatch Simulator exact math from `bin/sogf`
+      function updateSim() {
+        const title = document.getElementById('sim-title').value.trim() || 'Untitled Work Order';
+        const c = Number(document.getElementById('rng-coupling').value);
+        const p = Number(document.getElementById('rng-pollution').value);
+        const b = Number(document.getElementById('rng-blast').value);
+        const s = Number(document.getElementById('rng-parallel').value);
+
+        document.getElementById('val-coupling').textContent = `${c} / 5`;
+        document.getElementById('val-pollution').textContent = `${p} / 5`;
+        document.getElementById('val-blast').textContent = `${b} / 5`;
+        document.getElementById('val-parallel').textContent = `${s} / 5`;
+
+        const splitBenefit = Number((1.4 * (p - 1) + 1.5 * (s - 1) + 1.2 * (b - 1)).toFixed(2));
+        const txCost = Number((1.8 * (c - 1) + 2.5).toFixed(2));
+        const deltaV = Number((splitBenefit - txCost).toFixed(2));
+
+        let tier = 'monolith-jit';
+        let roles = ['primary-agent [A/R]'];
+        let wip = 1;
+        if (deltaV > 0 && s >= 4 && c <= 3) {
+          tier = 'map-reduce-swarm';
+          roles = ['sogf-orchestrator [A]', 'sogf-scout [C]', 'core specialist [R × shards]', 'sogf-checker [Gate]'];
+          wip = Math.min(5, s);
+        } else if (b >= 3 || deltaV > 0) {
+          tier = 'sod-cell';
+          roles = p >= 3
+            ? ['sogf-orchestrator [A]', 'sogf-scout [C]', 'core specialist [R]', 'sogf-checker [Gate]']
+            : ['sogf-orchestrator [A]', 'core specialist [R]', 'sogf-checker [Gate]'];
+          wip = p >= 3 ? 3 : 2;
+        }
+
+        const badge = document.getElementById('sim-tier-badge');
+        badge.className = 'tier-badge ' + tier;
+        badge.textContent = tier;
+
+        const deltaEl = document.getElementById('sim-delta');
+        deltaEl.textContent = (deltaV >= 0 ? '+' : '') + deltaV.toFixed(2);
+        deltaEl.style.color = deltaV > 0 ? 'var(--ok)' : 'var(--ink-secondary)';
+
+        document.getElementById('sim-formula-detail').textContent =
+          `拆分收益 ${splitBenefit.toFixed(2)} − 交接税 ${txCost.toFixed(2)}`;
+        document.getElementById('sim-wip').textContent = `推荐并发 WIP: ${wip}`;
+        document.getElementById('sim-roles').innerHTML = roles
+          .map((r) => `<span class="role-chip">${escapeHtml(r)}</span>`)
+          .join('');
+
+        const safeTitle = title.replace(/"/g, '\\"');
+        document.getElementById('sim-cmd').textContent =
+          `sogf dispatch --title "${safeTitle}" \\\n  --coupling ${c} --pollution ${p} \\\n  --blast-radius ${b} --parallelism ${s}`;
+      }
+
+      // Wire events
+      document.getElementById('filter-tier').addEventListener('change', (e) => {
+        state.tier = e.target.value;
+        render();
+      });
+      document.getElementById('filter-outcome').addEventListener('change', (e) => {
+        state.outcome = e.target.value;
+        render();
+      });
+      document.getElementById('filter-query').addEventListener('input', (e) => {
+        state.query = e.target.value.trim();
+        render();
+      });
+
+      // File loader & drag-drop
+      function ingestJsonlText(text, fileName) {
+        const lines = text.split(/\r?\n/).filter((l) => l.trim());
+        const parsed = [];
+        for (const ln of lines) {
+          const obj = JSON.parse(ln);
+          parsed.push({ ...obj, project: obj.project || fileName.replace(/\.jsonl?$/i, ''), is_example: false });
+        }
+        if (!parsed.length) throw new Error('文件中没有有效的台账记录');
+        const projName = parsed[0].project;
+        const kept = (state.snapshot.records || []).filter((r) => r.project !== projName);
+        state.snapshot.records = [...parsed, ...kept];
+        state.snapshot.generated_at = new Date().toISOString();
+        state.project = projName;
+        state.openOrders.clear();
+        render();
+        notify(`已载入 ${parsed.length} 条记录（${projName}）`);
+      }
+
+      document.getElementById('file-loader').addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            ingestJsonlText(String(reader.result || ''), file.name);
+          } catch (err) {
+            notify('解析失败：请确认是合法的 JSONL 台账文件');
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      });
+
+      document.addEventListener('dragover', (e) => e.preventDefault());
+      document.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            ingestJsonlText(String(reader.result || ''), file.name);
+          } catch (_err) {
+            notify('拖入文件解析失败：请拖入 .jsonl 台账');
+          }
+        };
+        reader.readAsText(file);
+      });
+
+      // Drawer controls
+      const simDrawer = document.getElementById('sim-drawer');
+      const simBackdrop = document.getElementById('sim-backdrop');
+      function setDrawer(open) {
+        simDrawer.classList.toggle('is-open', open);
+        simBackdrop.classList.toggle('is-open', open);
+        simDrawer.setAttribute('aria-hidden', String(!open));
+      }
+      document.getElementById('btn-open-sim').addEventListener('click', () => setDrawer(true));
+      document.getElementById('btn-close-sim').addEventListener('click', () => setDrawer(false));
+      simBackdrop.addEventListener('click', () => setDrawer(false));
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && simDrawer.classList.contains('is-open')) setDrawer(false);
+      });
+
+      ['sim-title', 'rng-coupling', 'rng-pollution', 'rng-blast', 'rng-parallel'].forEach((id) => {
+        document.getElementById(id).addEventListener('input', updateSim);
+      });
+      document.getElementById('btn-copy-sim').addEventListener('click', () => {
+        copyText(document.getElementById('sim-cmd').textContent, 'sogf dispatch 命令');
+      });
+
+      // Live HTTP server probe (activates only when served via `sogf dashboard --serve`)
+      async function probeLiveServer() {
+        if (!window.__SOGF_LIVE__) return;
+        try {
+          const res = await fetch('/api/telemetry', { cache: 'no-store' });
+          if (!res.ok) return;
+          const liveSnap = await res.json();
+          if (liveSnap && Array.isArray(liveSnap.records)) {
+            state.snapshot = liveSnap;
+            const badge = document.getElementById('mode-badge');
+            badge.classList.add('is-live');
+            document.getElementById('mode-text').textContent = '实时连接';
+            const refreshBtn = document.getElementById('btn-refresh');
+            refreshBtn.hidden = false;
+            refreshBtn.onclick = async () => {
+              const r2 = await fetch('/api/telemetry', { cache: 'no-store' });
+              if (r2.ok) {
+                state.snapshot = await r2.json();
+                render();
+                notify('已重新扫描各项目 .sogf/ledger.jsonl');
+              }
+            };
+            render();
+          }
+        } catch (_e) {
+          // Static preview server without /api/telemetry; keep embedded snapshot cleanly
+        }
+      }
+
+      updateSim();
+      render();
+      probeLiveServer();
+    })();
+  </script>
+</body>
+</html>

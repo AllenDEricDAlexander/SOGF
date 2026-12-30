@@ -194,6 +194,16 @@ SOGF 无需后台常驻进程、网络端口或密钥环境变量。核心参数
 ./bin/sogf scorecard --ledger examples/sample-ledger.jsonl --root .
 ```
 
+### 3. 生成或启动 HTML 可观测控制台
+
+```sh
+# 聚合工作区各项目的 .sogf/ledger.jsonl 并刷新离线自包含页面 dashboard/index.html
+./bin/sogf dashboard
+
+# 启动本机 127.0.0.1 实时可观测服务（支持页面内一键重扫项目台账）
+./bin/sogf dashboard --serve --open
+```
+
 ## 技能与角色编制
 
 ### 五大治理技能（`skills/`）
@@ -224,6 +234,7 @@ SOGF 无需后台常驻进程、网络端口或密钥环境变量。核心参数
 ├── plugin.json                # Antigravity 原生插件清单
 ├── .agents/skills.json        # 工作区技能自动发现配置
 ├── bin/sogf                   # P1 零依赖 Python >= 3.11 确定性治理 CLI
+├── dashboard/                 # 零依赖单文件 HTML 治理可观测台（template.html 与 index.html）
 ├── skills/                    # 5 个模块化治理技能包及 references/ 契约规范
 ├── agents/                    # 5 个 Markdown 角色定义（*.md）与 Codex TOML 镜像（codex/*.toml）
 ├── examples/                  # 可直接运行的工单、交接清单与审计台账示例

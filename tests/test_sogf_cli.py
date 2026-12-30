@@ -339,6 +339,84 @@ class TestSogfCli(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(res_skip, {})
 
+    def test_dashboard_generates_inside_sogf_and_rejects_external_paths(self) -> None:
+        live_html = REPO_ROOT / "dashboard" / "index.html"
+        before_bytes = live_html.read_bytes() if live_html.exists() else None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            sandbox_root = tmp_path / "SOGF"
+            (sandbox_root / "dashboard").mkdir(parents=True)
+            for rel in ("AGENTS.md", "plugin.json", "skills", "agents", "examples"):
+                (sandbox_root / rel).symlink_to(REPO_ROOT / rel)
+            (sandbox_root / "dashboard" / "template.html").symlink_to(
+                REPO_ROOT / "dashboard" / "template.html"
+            )
+
+            # Seed a synthetic ledger entry including `</script>` to verify safe JSON escaping
+            ledger_file = sandbox_root / ".sogf" / "ledger.jsonl"
+            ledger_file.parent.mkdir(parents=True)
+            ledger_file.write_text(
+                json.dumps(
+                    {
+                        "timestamp": "2026-12-30T12:00:00Z",
+                        "work_order_id": "WO-XSS-</script>-TEST",
+                        "tier": "sod-cell",
+                        "role": "sogf-maker",
+                        "skill": "sogf-dispatch",
+                        "outcome": "approved_first_pass",
+                        "rework_rounds": 0,
+                        "tokens": 1200,
+                        "waste_actions": 0,
+                        "total_actions": 5,
+                        "scope_violations": 0,
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            ext_out = tmp_path / "outside.html"
+            # Rejects writing outside SOGF root
+            code_bad, err_bad = run_cli(
+                "dashboard",
+                "--root",
+                str(sandbox_root),
+                "--output",
+                str(ext_out),
+                "--no-auto-scan",
+            )
+            self.assertEqual(code_bad, 2)
+            self.assertIn("must reside inside SOGF root", err_bad.get("error", ""))
+            self.assertFalse(ext_out.exists())
+
+            # Generates self-contained HTML inside sandboxed SOGF/dashboard/index.html without personal paths
+            code_ok, ok_data = run_cli(
+                "dashboard",
+                "--root",
+                str(sandbox_root),
+                "--ledger",
+                str(ledger_file),
+                "--no-auto-scan",
+            )
+            self.assertEqual(code_ok, 0)
+            self.assertEqual(ok_data["status"], "GENERATED")
+            out_html = sandbox_root / "dashboard" / "index.html"
+            self.assertTrue(out_html.is_file())
+            html_content = out_html.read_text(encoding="utf-8")
+            self.assertNotIn("__SOGF_SNAPSHOT_JSON__", html_content)
+            self.assertNotIn(str(sandbox_root), html_content)
+            self.assertNotIn("WO-XSS-</script>-TEST", html_content)
+            self.assertIn(r"WO-XSS-<\/script>-TEST", html_content)
+            self.assertIn("sogf-telemetry-data", html_content)
+
+        # Read-only verification on live repository dashboard artifact (zero mutation during unittest)
+        if before_bytes is not None:
+            self.assertEqual(before_bytes, live_html.read_bytes())
+            live_text = live_html.read_text(encoding="utf-8")
+            self.assertNotIn("__SOGF_SNAPSHOT_JSON__", live_text)
+            self.assertNotIn(str(REPO_ROOT), live_text)
+
 
 if __name__ == "__main__":
     unittest.main()

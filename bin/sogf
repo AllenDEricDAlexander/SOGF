@@ -12,6 +12,8 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import math
 import os
@@ -22,6 +24,7 @@ import sys
 import time
 import tomllib
 from typing import Any
+import webbrowser
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -1094,6 +1097,243 @@ def cmd_stop_hook(args: argparse.Namespace) -> int:
     )
 
 
+def _capture_subcommand_json(fn: Any, ns: argparse.Namespace) -> dict[str, Any]:
+    buf = io.StringIO()
+    old_stdout = sys.stdout
+    try:
+        sys.stdout = buf
+        fn(ns)
+    finally:
+        sys.stdout = old_stdout
+    raw = buf.getvalue().strip()
+    data = json.loads(raw) if raw else {}
+    # Strip machine-local absolute root paths so static HTML snapshots stay privacy-safe.
+    data.pop("root", None)
+    return data
+
+
+def collect_dashboard_snapshot(
+    root: Path,
+    scan_roots: list[Path],
+    explicit_ledgers: list[Path],
+    include_examples: bool = True,
+) -> dict[str, Any]:
+    ns = argparse.Namespace(root=str(root))
+    lint_data = _capture_subcommand_json(cmd_lint, ns)
+    budget_data = _capture_subcommand_json(cmd_context_budget, ns)
+
+    discovered: list[tuple[str, Path, bool]] = []
+    seen_files: set[Path] = set()
+
+    for ledger_file in explicit_ledgers:
+        lf = ledger_file.resolve()
+        if lf.is_file() and lf not in seen_files:
+            seen_files.add(lf)
+            proj_name = lf.parent.parent.name if lf.parent.name == ".sogf" else lf.stem
+            discovered.append((proj_name, lf, False))
+
+    root_ledger = (root / ".sogf" / "ledger.jsonl").resolve()
+    if root_ledger.is_file() and root_ledger not in seen_files:
+        seen_files.add(root_ledger)
+        discovered.append((root.name, root_ledger, False))
+
+    for sroot in scan_roots:
+        if not sroot.is_dir():
+            continue
+        direct_ledger = (sroot / ".sogf" / "ledger.jsonl").resolve()
+        if direct_ledger.is_file() and direct_ledger not in seen_files:
+            seen_files.add(direct_ledger)
+            discovered.append((sroot.name, direct_ledger, False))
+        try:
+            children = sorted(sroot.iterdir())
+        except OSError:
+            children = []
+        for child in children:
+            if not child.is_dir() or child.name.startswith("."):
+                continue
+            cand = child / ".sogf" / "ledger.jsonl"
+            try:
+                resolved = cand.resolve()
+                is_valid = resolved.is_file()
+            except OSError:
+                continue
+            if is_valid and resolved not in seen_files:
+                seen_files.add(resolved)
+                discovered.append((child.name, resolved, False))
+
+    if include_examples:
+        sample_ledger = (root / "examples" / "sample-ledger.jsonl").resolve()
+        if sample_ledger.is_file() and sample_ledger not in seen_files:
+            seen_files.add(sample_ledger)
+            discovered.append(("SOGF-example", sample_ledger, True))
+
+    records: list[dict[str, Any]] = []
+    projects: list[dict[str, Any]] = []
+    for proj_name, lpath, is_ex in discovered:
+        count = 0
+        try:
+            lines = lpath.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                raw_rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            count += 1
+            records.append(
+                {
+                    "project": proj_name,
+                    "is_example": is_ex,
+                    "timestamp": str(raw_rec.get("timestamp", "")),
+                    "work_order_id": str(raw_rec.get("work_order_id", "WO-UNKNOWN")),
+                    "tier": str(raw_rec.get("tier", "monolith-jit")),
+                    "role": str(raw_rec.get("role", "primary-agent")),
+                    "skill": str(raw_rec.get("skill", "")),
+                    "outcome": str(raw_rec.get("outcome", "approved_first_pass")),
+                    "rework_rounds": int(raw_rec.get("rework_rounds", 0) or 0),
+                    "tokens": int(raw_rec.get("tokens", 0) or 0),
+                    "waste_actions": int(raw_rec.get("waste_actions", 0) or 0),
+                    "total_actions": max(int(raw_rec.get("total_actions", 1) or 1), 1),
+                    "scope_violations": int(raw_rec.get("scope_violations", 0) or 0),
+                }
+            )
+        projects.append({"project": proj_name, "records": count, "is_example": is_ex})
+
+    return {
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "lint": lint_data,
+        "context_budget": budget_data,
+        "projects": projects,
+        "records": records,
+    }
+
+
+def render_dashboard_html(root: Path, snapshot: dict[str, Any]) -> str:
+    template_path = root / "dashboard" / "template.html"
+    if not template_path.is_file():
+        raise FileNotFoundError(f"Missing dashboard template: {template_path}")
+    template = template_path.read_text(encoding="utf-8")
+    safe_json = json.dumps(snapshot, ensure_ascii=False).replace("</", "<\\/")
+    return template.replace("__SOGF_SNAPSHOT_JSON__", safe_json)
+
+
+def cmd_dashboard(args: argparse.Namespace) -> int:
+    root = Path(args.root).resolve()
+    out_path = Path(args.output).resolve() if args.output else (root / "dashboard" / "index.html").resolve()
+    # Enforce keeping dashboard artifacts inside SOGF root unless explicitly overridden within root
+    try:
+        out_path.relative_to(root)
+    except ValueError:
+        sys.stderr.write(
+            json.dumps(
+                {
+                    "error": f"Dashboard output '{out_path}' must reside inside SOGF root '{root}'."
+                },
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        return 2
+
+    scan_roots: list[Path] = []
+    if args.scan_root:
+        for sr in args.scan_root:
+            scan_roots.append(Path(sr).resolve())
+    elif not args.no_auto_scan and root.parent.is_dir():
+        scan_roots.append(root.parent.resolve())
+
+    explicit_ledgers = [Path(p) for p in (args.ledger or [])]
+    snapshot = collect_dashboard_snapshot(
+        root=root,
+        scan_roots=scan_roots,
+        explicit_ledgers=explicit_ledgers,
+        include_examples=not args.no_examples,
+    )
+    html_text = render_dashboard_html(root, snapshot)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(html_text, encoding="utf-8")
+
+    if not args.serve:
+        if args.open:
+            webbrowser.open(out_path.as_uri())
+        return emit_json(
+            {
+                "status": "GENERATED",
+                "output": str(out_path),
+                "projects_discovered": len(snapshot["projects"]),
+                "records_loaded": len(snapshot["records"]),
+            },
+            exit_code=0,
+        )
+
+    host = "127.0.0.1"
+    port = int(args.port)
+
+    class DashboardHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *log_args: Any) -> None:
+            return
+
+        def do_GET(self) -> None:  # noqa: N802
+            path_only = self.path.split("?", 1)[0]
+            if path_only == "/api/telemetry":
+                live_snap = collect_dashboard_snapshot(
+                    root=root,
+                    scan_roots=scan_roots,
+                    explicit_ledgers=explicit_ledgers,
+                    include_examples=not args.no_examples,
+                )
+                body = json.dumps(live_snap, ensure_ascii=False).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path_only in ("/", "/index.html"):
+                live_snap = collect_dashboard_snapshot(
+                    root=root,
+                    scan_roots=scan_roots,
+                    explicit_ledgers=explicit_ledgers,
+                    include_examples=not args.no_examples,
+                )
+                fresh_html = render_dashboard_html(root, live_snap)
+                out_path.write_text(fresh_html, encoding="utf-8")
+                served_html = fresh_html.replace(
+                    "</head>", "<script>window.__SOGF_LIVE__=true;</script></head>", 1
+                )
+                body = served_html.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+    server = ThreadingHTTPServer((host, port), DashboardHandler)
+    url = f"http://{host}:{server.server_address[1]}/"
+    sys.stdout.write(
+        json.dumps({"status": "SERVING", "url": url, "output": str(out_path)}, ensure_ascii=False)
+        + "\n"
+    )
+    sys.stdout.flush()
+    if args.open:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sogf",
@@ -1210,6 +1450,47 @@ def build_parser() -> argparse.ArgumentParser:
         help="Consider ledger fresh if updated within this many seconds.",
     )
     p_hook.set_defaults(func=cmd_stop_hook)
+
+    p_dash = sub.add_parser(
+        "dashboard",
+        help="Build (and optionally serve) the self-contained HTML observability console under SOGF/dashboard/.",
+    )
+    p_dash.add_argument("--root", default=str(REPO_ROOT), help="SOGF repository root.")
+    p_dash.add_argument(
+        "--output",
+        default="",
+        help="Output HTML path inside SOGF root (defaults to <root>/dashboard/index.html).",
+    )
+    p_dash.add_argument(
+        "--scan-root",
+        action="append",
+        default=[],
+        help="Parent directory to scan for project .sogf/ledger.jsonl files.",
+    )
+    p_dash.add_argument(
+        "--no-auto-scan",
+        action="store_true",
+        help="Do not auto-scan sibling project directories.",
+    )
+    p_dash.add_argument(
+        "--ledger",
+        action="append",
+        default=[],
+        help="Explicit ledger.jsonl file(s) to include.",
+    )
+    p_dash.add_argument(
+        "--no-examples",
+        action="store_true",
+        help="Exclude examples/sample-ledger.jsonl baseline records.",
+    )
+    p_dash.add_argument(
+        "--serve",
+        action="store_true",
+        help="Start a local HTTP server on 127.0.0.1 with live /api/telemetry rescanning.",
+    )
+    p_dash.add_argument("--port", type=int, default=8765, help="Local HTTP port when --serve is set.")
+    p_dash.add_argument("--open", action="store_true", help="Open dashboard in default browser.")
+    p_dash.set_defaults(func=cmd_dashboard)
 
     return parser
 
