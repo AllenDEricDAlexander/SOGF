@@ -1089,8 +1089,10 @@ def cmd_stop_hook(args: argparse.Namespace) -> int:
         {
             "decision": "continue",
             "reason": (
-                "SOGF 默认事后评估门禁：检测到当前工作区已完成工程变更，但尚未写入 `.sogf/ledger.jsonl` 评估台账。"
-                "用户未声明免评估，请执行 `sogf post-eval` 记录本次任务遥测，并在回复末尾附上精炼的【SOGF 事后评估】摘要后结束。"
+                "SOGF Default Post-Task Evaluation Gate: engineering changes were detected in the current workspace, "
+                "but no fresh post-eval record has been written to `.sogf/ledger.jsonl`. "
+                "Because the user did not opt out of evaluation, run `sogf post-eval` to record task telemetry "
+                "and append a concise SOGF Post-Task Evaluation summary at the end of your reply."
             ),
         },
         exit_code=0,

@@ -20,7 +20,7 @@ Post-task evaluation is **mandatory by default** at the conclusion of every non-
 
 ### Explicit Opt-Out Rule
 Skip post-task evaluation **ONLY** if:
-1. The user explicitly asks not to evaluate in the prompt or session (`不要评估`, `免评估`, `跳过评估`, `不做评估`, `无需评估`, `不评估`, `skip eval`, `no eval`, `--no-eval`), OR
+1. The user explicitly asks not to evaluate in the prompt or session (`skip eval`, `no eval`, `without evaluation`, `--no-eval`, or an explicit opt-out phrase in the user's language), OR
 2. The request was a pure single-turn factual question or read-only status check with zero mutations.
 
 ### One-Step Deterministic Execution (`sogf post-eval`)
@@ -43,10 +43,10 @@ sogf post-eval \
 ```
 
 - If `--user-input` contains an opt-out phrase, `post-eval` returns `{"status": "SKIPPED_OPT_OUT"}` without writing to `.sogf/ledger.jsonl`; omit the evaluation block and deliver the result cleanly.
-- Otherwise, `post-eval` appends the record(s) to `.sogf/ledger.jsonl`, computes rolling FPY, Waste Action Ratio, and PIP/SECI triggers, and returns a compact summary JSON. Append a 3–5 line **【SOGF 事后评估】** section at the end of your reply:
-  - **编排与角色**：Tier (`monolith-jit` / `sod-cell` / `map-reduce-swarm`), RACI owner & invoked `core` / `sogf` roles.
-  - **交付质量**：Outcome (`一次通过` / `返工 N 轮通过` / `安灯停线`) + key DoD verification result & FPY.
-  - **精益与进化**：Waste ratio / FinOps note; if `seci_recommended == true` (`rework_rounds > 0`, `andon_blocked`, or PIP alert), activate `sogf-seci-evolution` to propose 1 concrete P1/SOP countermeasure.
+- Otherwise, `post-eval` appends the record(s) to `.sogf/ledger.jsonl`, computes rolling FPY, Waste Action Ratio, and PIP/SECI triggers, and returns a compact summary JSON. Append a 3–5 line **SOGF Post-Task Evaluation** section at the end of your reply (localized to the user's conversation language):
+  - **Topology & Roles**: Tier (`monolith-jit` / `sod-cell` / `map-reduce-swarm`), RACI owner & invoked `core` / `sogf` roles.
+  - **Delivery Quality**: Outcome (`first-pass approved` / `approved after N rework rounds` / `Andon blocked`) + key DoD verification result & FPY.
+  - **Lean & Evolution**: Waste ratio / FinOps note; if `seci_recommended == true` (`rework_rounds > 0`, `andon_blocked`, or PIP alert), activate `sogf-seci-evolution` to propose 1 concrete P1/SOP countermeasure.
 
 ## 2. Comparative Advantage & Four-Tier Job Grading (`P1`–`P4`)
 

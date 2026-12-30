@@ -75,4 +75,4 @@ sogf dispatch \
 ## Step 4: Cross-Tool Runtime Instantiation & Default Post-Task Evaluation
 
 - **Pre-registered Multi-Tool Subagents** (distributed via LocalSkillHub across Antigravity `localskillhub-agents`, Claude Code `.claude/agents/`, Codex `.codex/agents/`, Gemini CLI `.gemini/agents/`, OpenCode `.opencode/agents/`, Copilot `.copilot/agents/`): Invoke the `core` specialist or `sogf-*` subagent directly by name.
-- **Default-On Post-Task Evaluation**: Upon task completion—unless the user explicitly opted out (`不要评估` / `免评估` / `跳过评估` / `no eval` / `skip eval`)—automatically execute `sogf post-eval` (see `sogf-srm-finops`) to log `.sogf/ledger.jsonl` telemetry and output the closing **【SOGF 事后评估】** block.
+- **Default-On Post-Task Evaluation**: Upon task completion—unless the user explicitly opted out (`no eval` / `skip eval` / `without evaluation` / `--no-eval`, or an explicit opt-out instruction in the user's language)—automatically execute `sogf post-eval` (see `sogf-srm-finops`) to log `.sogf/ledger.jsonl` telemetry and output the closing **SOGF Post-Task Evaluation** summary block.
