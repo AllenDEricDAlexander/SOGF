@@ -1,0 +1,27 @@
+{
+  "work_order_id": "WO-SAMPLE-01",
+  "maker_id": "sogf-maker-1",
+  "rework_round": 0,
+  "status": "READY_FOR_CHECK",
+  "changed_files": [
+    "src/webhooks/verifier.py",
+    "tests/webhooks/test_verifier.py"
+  ],
+  "verification_runs": [
+    {
+      "command": "python3 -m unittest discover -s tests",
+      "exit_code": 0,
+      "summary": "Ran 8 tests in 0.02s — OK"
+    }
+  ],
+  "dod_checklist": [
+    {
+      "criterion": "python3 -m unittest discover -s tests passes with exit code 0",
+      "met": true,
+      "evidence": "verification_runs[0]"
+    }
+  ],
+  "residual_risks": [
+    "Clock skew tolerance defaults to 300 seconds and is configurable via parameter."
+  ]
+}

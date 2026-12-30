@@ -1,0 +1,50 @@
+{
+  "work_order_id": "WO-SAMPLE-01",
+  "title": "Implement idempotent webhook signature verifier",
+  "tier": "sod-cell",
+  "raci": {
+    "accountable": "sogf-orchestrator",
+    "responsible": "sogf-maker-1",
+    "consulted": [
+      "sogf-scout-1"
+    ],
+    "verifier": "sogf-checker-1"
+  },
+  "objective": "Verify HMAC-SHA256 webhook signatures in constant time and reject replay timestamps older than 300s.",
+  "non_goals": [
+    "Modifying CI workflows or modifying acceptance fixtures"
+  ],
+  "scope": {
+    "allowed_paths": [
+      "src/webhooks/**",
+      "tests/webhooks/**"
+    ],
+    "forbidden_paths": [
+      "tests/acceptance/**",
+      ".github/workflows/**",
+      ".env*"
+    ]
+  },
+  "io_contract": {
+    "inputs": [
+      "docs/architecture.md"
+    ],
+    "expected_outputs": [
+      "src/webhooks/verifier.py",
+      "tests/webhooks/test_verifier.py"
+    ]
+  },
+  "dod": [
+    "python3 -m unittest discover -s tests passes with exit code 0",
+    "Zero files modified outside allowed_paths",
+    "No TODO or NotImplementedError placeholders"
+  ],
+  "budget": {
+    "model_grade": "P3",
+    "max_rework_rounds": 2
+  },
+  "andon_triggers": [
+    "Upstream header specification contradicts RFC 2104 HMAC format",
+    "Same verification suite fails twice consecutively after repair"
+  ]
+}

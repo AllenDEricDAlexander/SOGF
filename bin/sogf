@@ -1,0 +1,924 @@
+#!/usr/bin/env python3
+"""SOGF P1 Deterministic Governance CLI.
+
+Zero-dependency Python >= 3.11 command-line tool implementing Taylorist & Lean
+error-proofing (Poka-Yoke), Coasean Transaction Cost routing, Segregation of
+Duties (SoD) handoff verification, AI FinOps context budgeting, and the 4D
+Silicon Balanced Scorecard.
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+import math
+import os
+from pathlib import Path
+import re
+import sys
+import tomllib
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+ALLOWED_PLUGIN_FIELDS = {
+    "name",
+    "displayName",
+    "version",
+    "description",
+    "logo",
+    "author",
+    "homepage",
+    "repository",
+    "suggestedPrompts",
+    "disabled",
+}
+
+READ_ONLY_SOD_ROLES = {"sogf-scout", "sogf-checker"}
+FORBIDDEN_SOD_WRITE_TOOLS = {"write_file", "edit_file"}
+ALWAYS_ON_TOKEN_CAP = 2000
+CHARTER_BYTE_CAP = 24000
+
+
+def estimate_tokens(byte_count: int) -> int:
+    return math.ceil(byte_count / 4) if byte_count > 0 else 0
+
+
+def parse_frontmatter(markdown_text: str) -> tuple[dict[str, Any] | None, str]:
+    """Parse minimal YAML frontmatter without external PyYAML dependency."""
+    if not markdown_text.startswith("---\n"):
+        return None, markdown_text
+    end_idx = markdown_text.find("\n---\n", 4)
+    if end_idx == -1:
+        return None, markdown_text
+    raw_yaml = markdown_text[4:end_idx]
+    body = markdown_text[end_idx + 5 :]
+
+    data: dict[str, Any] = {}
+    lines = raw_yaml.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            i += 1
+            continue
+        if ":" not in line:
+            i += 1
+            continue
+        key, raw_val = line.split(":", 1)
+        key = key.strip()
+        val = raw_val.strip()
+
+        if val in {">", ">-", "|", "|-"}:
+            folded_parts: list[str] = []
+            i += 1
+            while i < len(lines) and (lines[i].startswith("  ") or not lines[i].strip()):
+                if lines[i].strip():
+                    folded_parts.append(lines[i].strip())
+                i += 1
+            joiner = " " if val.startswith(">") else "\n"
+            data[key] = joiner.join(folded_parts).strip()
+            continue
+
+        if val.startswith("[") and val.endswith("]"):
+            inner = val[1:-1].strip()
+            items = [
+                item.strip().strip("'\"")
+                for item in inner.split(",")
+                if item.strip()
+            ]
+            data[key] = items
+        elif val.lower() == "true":
+            data[key] = True
+        elif val.lower() == "false":
+            data[key] = False
+        else:
+            data[key] = val.strip("'\"")
+        i += 1
+    return data, body
+
+
+def glob_to_regex(pattern: str) -> re.Pattern[str]:
+    """Convert workspace-relative glob (with `**` support) into a regex."""
+    norm = pattern.strip().lstrip("./")
+    parts: list[str] = ["^"]
+    i = 0
+    n = len(norm)
+    while i < n:
+        ch = norm[i]
+        if ch == "*":
+            if i + 1 < n and norm[i + 1] == "*":
+                if i + 2 < n and norm[i + 2] == "/":
+                    parts.append("(?:.+/)?")
+                    i += 3
+                    continue
+                parts.append(".*")
+                i += 2
+                continue
+            parts.append("[^/]*")
+        elif ch == "?":
+            parts.append("[^/]")
+        else:
+            parts.append(re.escape(ch))
+        i += 1
+    parts.append("$")
+    return re.compile("".join(parts))
+
+
+def matches_any_glob(rel_path: str, patterns: list[str]) -> bool:
+    clean = rel_path.strip().lstrip("./")
+    return any(glob_to_regex(pat).match(clean) is not None for pat in patterns)
+
+
+def emit_json(payload: dict[str, Any], exit_code: int = 0) -> int:
+    sys.stdout.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    return exit_code
+
+
+def cmd_lint(args: argparse.Namespace) -> int:
+    root = Path(args.root).resolve()
+    issues: list[str] = []
+
+    charter = root / "AGENTS.md"
+    if not charter.is_file():
+        issues.append("Missing root AGENTS.md charter.")
+    else:
+        size = charter.stat().st_size
+        if size > CHARTER_BYTE_CAP:
+            issues.append(f"AGENTS.md exceeds {CHARTER_BYTE_CAP} byte cap ({size} bytes).")
+        tokens = estimate_tokens(size)
+        if tokens > ALWAYS_ON_TOKEN_CAP:
+            issues.append(
+                f"AGENTS.md exceeds always-on cap of {ALWAYS_ON_TOKEN_CAP} tokens ({tokens} est. tokens)."
+            )
+
+    plugin_path = root / "plugin.json"
+    if not plugin_path.is_file():
+        issues.append("Missing plugin.json manifest.")
+    else:
+        try:
+            plugin_data = json.loads(plugin_path.read_text(encoding="utf-8"))
+            unknown = sorted(set(plugin_data.keys()) - ALLOWED_PLUGIN_FIELDS)
+            if unknown:
+                issues.append(f"plugin.json contains unsupported fields: {', '.join(unknown)}")
+            if not plugin_data.get("name") or not plugin_data.get("description"):
+                issues.append("plugin.json requires non-empty 'name' and 'description'.")
+            logo = plugin_data.get("logo")
+            if logo and not (root / logo).is_file():
+                issues.append(f"plugin.json logo file does not exist: {logo}")
+        except json.JSONDecodeError as exc:
+            issues.append(f"plugin.json invalid JSON: {exc}")
+
+    skills_dir = root / "skills"
+    skill_names: list[str] = []
+    md_link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+    if not skills_dir.is_dir():
+        issues.append("Missing skills/ directory.")
+    else:
+        for entry in sorted(skills_dir.iterdir()):
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            skill_md = entry / "SKILL.md"
+            if not skill_md.is_file():
+                issues.append(f"Skill directory '{entry.name}' is missing SKILL.md.")
+                continue
+            text = skill_md.read_text(encoding="utf-8")
+            fm, body = parse_frontmatter(text)
+            if fm is None:
+                issues.append(f"{skill_md.relative_to(root)}: missing YAML frontmatter.")
+                continue
+            if fm.get("name") != entry.name:
+                issues.append(
+                    f"{skill_md.relative_to(root)}: frontmatter name '{fm.get('name')}' != folder '{entry.name}'."
+                )
+            if not fm.get("description"):
+                issues.append(f"{skill_md.relative_to(root)}: empty frontmatter description.")
+            skill_names.append(entry.name)
+
+            for raw_target in md_link_re.findall(body):
+                target = raw_target.split("#", 1)[0].strip()
+                if not target or "://" in target or target.startswith("mailto:"):
+                    continue
+                resolved = (entry / target).resolve()
+                if not resolved.exists():
+                    issues.append(
+                        f"{skill_md.relative_to(root)}: broken relative link '{raw_target}'."
+                    )
+
+    agents_dir = root / "agents"
+    md_roles: set[str] = set()
+    toml_roles: set[str] = set()
+    if not agents_dir.is_dir():
+        issues.append("Missing agents/ directory.")
+    else:
+        for md_file in sorted(agents_dir.glob("*.md")):
+            role_slug = md_file.stem
+            fm, _ = parse_frontmatter(md_file.read_text(encoding="utf-8"))
+            if fm is None:
+                issues.append(f"{md_file.relative_to(root)}: missing YAML frontmatter.")
+                continue
+            if fm.get("name") != role_slug:
+                issues.append(
+                    f"{md_file.relative_to(root)}: frontmatter name '{fm.get('name')}' != '{role_slug}'."
+                )
+            if not fm.get("description"):
+                issues.append(f"{md_file.relative_to(root)}: missing description.")
+            if fm.get("subagent") is not True or fm.get("mainAgent") is not False:
+                issues.append(
+                    f"{md_file.relative_to(root)}: must set 'subagent: true' and 'mainAgent: false'."
+                )
+            tools = fm.get("tools")
+            if not isinstance(tools, list) or not tools:
+                issues.append(f"{md_file.relative_to(root)}: must declare non-empty tools list.")
+            elif role_slug in READ_ONLY_SOD_ROLES:
+                illegal = sorted(set(tools) & FORBIDDEN_SOD_WRITE_TOOLS)
+                if illegal:
+                    issues.append(
+                        f"{md_file.relative_to(root)}: SoD violation! Read-only role '{role_slug}' grants {illegal}."
+                    )
+            md_roles.add(role_slug)
+
+        codex_dir = agents_dir / "codex"
+        if not codex_dir.is_dir():
+            issues.append("Missing agents/codex/ directory for TOML subagents.")
+        else:
+            for toml_file in sorted(codex_dir.glob("*.toml")):
+                role_slug = toml_file.stem
+                try:
+                    tdata = tomllib.loads(toml_file.read_text(encoding="utf-8"))
+                    if tdata.get("name") != role_slug:
+                        issues.append(
+                            f"{toml_file.relative_to(root)}: TOML name '{tdata.get('name')}' != '{role_slug}'."
+                        )
+                    if not tdata.get("description") or not tdata.get("developer_instructions"):
+                        issues.append(
+                            f"{toml_file.relative_to(root)}: requires 'description' and 'developer_instructions'."
+                        )
+                    toml_roles.add(role_slug)
+                except tomllib.TOMLDecodeError as exc:
+                    issues.append(f"{toml_file.relative_to(root)}: invalid TOML: {exc}")
+
+        if md_roles != toml_roles:
+            issues.append(
+                f"Agent parity mismatch between Markdown ({sorted(md_roles)}) and Codex TOML ({sorted(toml_roles)})."
+            )
+
+    status = "PASS" if not issues else "FAIL"
+    return emit_json(
+        {
+            "status": status,
+            "root": str(root),
+            "skills_count": len(skill_names),
+            "agents_md_count": len(md_roles),
+            "agents_toml_count": len(toml_roles),
+            "issues": issues,
+        },
+        exit_code=0 if not issues else 1,
+    )
+
+
+def cmd_dispatch(args: argparse.Namespace) -> int:
+    for field_name in ("coupling", "pollution", "blast_radius", "parallelism"):
+        val = getattr(args, field_name)
+        if not (1 <= val <= 5):
+            sys.stderr.write(
+                json.dumps({"error": f"--{field_name.replace('_', '-')} must be in 1..5"}) + "\n"
+            )
+            return 2
+
+    split_benefit = round(
+        1.4 * (args.pollution - 1)
+        + 1.5 * (args.parallelism - 1)
+        + 1.2 * (args.blast_radius - 1),
+        2,
+    )
+    transaction_cost = round(1.8 * (args.coupling - 1) + 2.5, 2)
+    delta_v = round(split_benefit - transaction_cost, 2)
+
+    if delta_v > 0 and args.parallelism >= 4 and args.coupling <= 3:
+        tier = "map-reduce-swarm"
+        coordination = "Standardization of Outputs + Sharded Map-Reduce"
+        roles = ["sogf-orchestrator", "sogf-scout", "sogf-maker", "sogf-checker"]
+        max_wip = min(5, args.parallelism)
+        grades = {"orchestrator": "P4", "scout": "P2", "maker": "P3", "checker": "P3"}
+    elif args.blast_radius >= 3 or delta_v > 0:
+        tier = "sod-cell"
+        coordination = "Segregation of Duties (Maker != Checker) + Standardization of Skills"
+        roles = ["sogf-orchestrator", "sogf-maker", "sogf-checker"]
+        if args.pollution >= 3:
+            roles.insert(1, "sogf-scout")
+        max_wip = 3 if args.pollution >= 3 else 2
+        grades = {"orchestrator": "P4", "maker": "P3", "checker": "P3"}
+        if args.pollution >= 3:
+            grades["scout"] = "P2"
+    else:
+        tier = "monolith-jit"
+        coordination = "Vertical Integration + JIT Standardization of Skills"
+        roles = ["primary-agent"]
+        max_wip = 1
+        grades = {"primary-agent": "P3"}
+
+    result: dict[str, Any] = {
+        "title": args.title,
+        "tier": tier,
+        "coasean_economics": {
+            "split_benefit": split_benefit,
+            "transaction_cost": transaction_cost,
+            "delta_v": delta_v,
+        },
+        "mintzberg_mechanism": coordination,
+        "recommended_roles": roles,
+        "model_grades": grades,
+        "span_of_control_cap": 5,
+        "recommended_wip": max_wip,
+    }
+
+    if args.emit_work_order:
+        wo_path = Path(args.emit_work_order)
+        wo_path.parent.mkdir(parents=True, exist_ok=True)
+        wo_id = wo_path.stem.upper()
+        wo_payload = {
+            "work_order_id": wo_id,
+            "title": args.title,
+            "tier": tier,
+            "raci": {
+                "accountable": "sogf-orchestrator",
+                "responsible": "sogf-maker-1" if tier != "monolith-jit" else "primary-agent",
+                "consulted": ["sogf-scout-1"] if "sogf-scout" in roles else [],
+                "verifier": "sogf-checker-1" if tier != "monolith-jit" else "self-verify-p1",
+            },
+            "objective": args.title,
+            "non_goals": ["Out-of-scope refactoring outside allowed_paths"],
+            "scope": {
+                "allowed_paths": ["src/**", "tests/**"],
+                "forbidden_paths": [".github/workflows/**", ".env*"],
+            },
+            "io_contract": {
+                "inputs": [],
+                "expected_outputs": [f".sogf/handoffs/{wo_id}-handoff.json"],
+            },
+            "dod": [
+                "All unit and integration verification commands exit with code 0",
+                "Zero files modified outside allowed_paths",
+                "No TODO/FIXME/NotImplementedError stubs in delivered code",
+            ],
+            "budget": {
+                "model_grade": "P3",
+                "max_rework_rounds": 2,
+            },
+            "andon_triggers": [
+                "Specification contradiction discovered in upstream interfaces",
+                "Required operation touches forbidden_paths or lacks permissions",
+                "Same verification command fails twice consecutively after repair",
+            ],
+        }
+        wo_path.write_text(
+            json.dumps(wo_payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        result["work_order_path"] = str(wo_path)
+
+    return emit_json(result, exit_code=0)
+
+
+def cmd_verify_handoff(args: argparse.Namespace) -> int:
+    wo = json.loads(Path(args.work_order).read_text(encoding="utf-8"))
+    handoff = json.loads(Path(args.handoff).read_text(encoding="utf-8"))
+
+    violations: list[str] = []
+    andon_escalate = False
+
+    if wo.get("work_order_id") != handoff.get("work_order_id"):
+        violations.append(
+            f"Work Order ID mismatch: '{wo.get('work_order_id')}' != '{handoff.get('work_order_id')}'."
+        )
+
+    raci = wo.get("raci", {})
+    maker_id = handoff.get("maker_id", "")
+    checker_id = args.checker_id or raci.get("verifier", "")
+    accountable_id = raci.get("accountable", "")
+
+    if not maker_id:
+        violations.append("Handoff is missing 'maker_id'.")
+    if wo.get("tier") != "monolith-jit":
+        if maker_id and maker_id == checker_id:
+            violations.append(
+                f"SoD violation: maker_id '{maker_id}' cannot match verifier '{checker_id}'."
+            )
+            andon_escalate = True
+        if maker_id and maker_id == accountable_id:
+            violations.append(
+                f"SoD violation: maker_id '{maker_id}' cannot match accountable orchestrator '{accountable_id}'."
+            )
+
+    max_rework = int(wo.get("budget", {}).get("max_rework_rounds", 2))
+    rework_round = int(handoff.get("rework_round", 0))
+    if rework_round > max_rework:
+        violations.append(
+            f"Andon rework cap exceeded: rework_round ({rework_round}) > max_rework_rounds ({max_rework})."
+        )
+        andon_escalate = True
+
+    scope = wo.get("scope", {})
+    allowed_paths = scope.get("allowed_paths", [])
+    forbidden_paths = scope.get("forbidden_paths", [])
+    changed_files = handoff.get("changed_files", [])
+
+    if not isinstance(changed_files, list) or not changed_files:
+        violations.append("Handoff must list at least one path in 'changed_files'.")
+    else:
+        for rel_file in changed_files:
+            if forbidden_paths and matches_any_glob(rel_file, forbidden_paths):
+                violations.append(f"Forbidden path touched: '{rel_file}'.")
+                andon_escalate = True
+            if allowed_paths and not matches_any_glob(rel_file, allowed_paths):
+                violations.append(f"Out-of-scope edit outside allowed_paths: '{rel_file}'.")
+
+    runs = handoff.get("verification_runs", [])
+    if not isinstance(runs, list) or not runs:
+        violations.append("Handoff contains zero 'verification_runs' records.")
+    else:
+        for idx, run in enumerate(runs):
+            if run.get("exit_code") != 0:
+                violations.append(
+                    f"verification_runs[{idx}] ('{run.get('command')}') exited with {run.get('exit_code')}."
+                )
+
+    if args.repo and isinstance(changed_files, list):
+        repo_root = Path(args.repo).resolve()
+        private_key_re = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+        stub_re = re.compile(r"\b(?:NotImplementedError|TODO\(sogf-stub\))\b")
+        for rel_file in changed_files:
+            fpath = (repo_root / rel_file).resolve()
+            if fpath.is_file():
+                content = fpath.read_text(encoding="utf-8", errors="ignore")
+                if private_key_re.search(content):
+                    violations.append(f"Secret hygiene block: private key header in '{rel_file}'.")
+                    andon_escalate = True
+                if stub_re.search(content):
+                    violations.append(
+                        f"Anti-reward-hacking block: unimplemented stub marker found in '{rel_file}'."
+                    )
+
+    if not violations:
+        status = "APPROVED"
+        code = 0
+    elif andon_escalate:
+        status = "ANDON_ESCALATE"
+        code = 1
+    else:
+        status = "REWORK_REQUIRED"
+        code = 1
+
+    return emit_json(
+        {
+            "status": status,
+            "work_order_id": wo.get("work_order_id"),
+            "maker_id": maker_id,
+            "checker_id": checker_id,
+            "rework_round": rework_round,
+            "max_rework_rounds": max_rework,
+            "violations": violations,
+        },
+        exit_code=code,
+    )
+
+
+def cmd_context_budget(args: argparse.Namespace) -> int:
+    root = Path(args.root).resolve()
+    charter = root / "AGENTS.md"
+    always_on_bytes = charter.stat().st_size if charter.is_file() else 0
+    always_on_tokens = estimate_tokens(always_on_bytes)
+
+    skill_index_bytes = 0
+    skill_body_bytes = 0
+    skill_reference_bytes = 0
+    skills_breakdown: list[dict[str, Any]] = []
+
+    skills_dir = root / "skills"
+    if skills_dir.is_dir():
+        for entry in sorted(skills_dir.iterdir()):
+            skill_md = entry / "SKILL.md"
+            if not entry.is_dir() or not skill_md.is_file():
+                continue
+            raw = skill_md.read_text(encoding="utf-8")
+            fm, body = parse_frontmatter(raw)
+            idx_text = ""
+            if fm:
+                idx_text = f"{fm.get('name', '')}: {fm.get('description', '')}"
+            idx_b = len(idx_text.encode("utf-8"))
+            body_b = len(body.encode("utf-8"))
+            ref_b = sum(
+                p.stat().st_size
+                for p in entry.rglob("*")
+                if p.is_file() and p.name != "SKILL.md"
+            )
+            skill_index_bytes += idx_b
+            skill_body_bytes += body_b
+            skill_reference_bytes += ref_b
+            skills_breakdown.append(
+                {
+                    "skill": entry.name,
+                    "index_tokens": estimate_tokens(idx_b),
+                    "skill_md_body_tokens": estimate_tokens(body_b),
+                    "deferred_reference_tokens": estimate_tokens(ref_b),
+                }
+            )
+
+    total_skill_bytes = skill_index_bytes + skill_body_bytes + skill_reference_bytes
+    deferred_bytes = skill_body_bytes + skill_reference_bytes
+    disclosure_ratio = (
+        round(deferred_bytes / total_skill_bytes, 3) if total_skill_bytes > 0 else 1.0
+    )
+
+    warnings: list[str] = []
+    if always_on_tokens > ALWAYS_ON_TOKEN_CAP:
+        warnings.append(
+            f"AGENTS.md ({always_on_tokens} tokens) exceeds cap ({ALWAYS_ON_TOKEN_CAP})."
+        )
+    if disclosure_ratio < 0.70 and total_skill_bytes > 0:
+        warnings.append(
+            f"Progressive disclosure ratio ({disclosure_ratio}) < 0.70; skill descriptions may be bloated."
+        )
+
+    status = "HEALTHY" if not warnings else "OVER_BUDGET"
+    return emit_json(
+        {
+            "status": status,
+            "always_on_charter": {
+                "bytes": always_on_bytes,
+                "estimated_tokens": always_on_tokens,
+                "token_cap": ALWAYS_ON_TOKEN_CAP,
+            },
+            "skills_finops": {
+                "mounted_index_tokens": estimate_tokens(skill_index_bytes),
+                "deferred_body_and_ref_tokens": estimate_tokens(deferred_bytes),
+                "progressive_disclosure_ratio": disclosure_ratio,
+                "skills": skills_breakdown,
+            },
+            "warnings": warnings,
+        },
+        exit_code=0 if not warnings else 1,
+    )
+
+
+def cmd_audit_log(args: argparse.Namespace) -> int:
+    ledger_path = Path(args.ledger)
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "work_order_id": args.work_order_id,
+        "tier": args.tier,
+        "role": args.role,
+        "skill": args.skill,
+        "outcome": args.outcome,
+        "rework_rounds": args.rework_rounds,
+        "tokens": args.tokens,
+        "waste_actions": args.waste_actions,
+        "total_actions": max(args.total_actions, args.waste_actions, 1),
+        "scope_violations": args.scope_violations,
+    }
+    with ledger_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return emit_json({"status": "LOGGED", "ledger": str(ledger_path), "record": record})
+
+
+def cmd_scorecard(args: argparse.Namespace) -> int:
+    ledger_path = Path(args.ledger)
+    root = Path(args.root).resolve()
+
+    if not ledger_path.is_file():
+        sys.stderr.write(
+            json.dumps({"error": f"Ledger file not found: {ledger_path}"}) + "\n"
+        )
+        return 2
+
+    records = [
+        json.loads(line)
+        for line in ledger_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    total = len(records)
+    if total == 0:
+        return emit_json({"status": "EMPTY", "total_work_orders": 0})
+
+    fpy_hits = sum(1 for r in records if r.get("outcome") == "approved_first_pass")
+    andon_hits = sum(1 for r in records if r.get("outcome") == "andon_blocked")
+    total_rework = sum(int(r.get("rework_rounds", 0)) for r in records)
+    total_tokens = sum(int(r.get("tokens", 0)) for r in records)
+    total_waste = sum(int(r.get("waste_actions", 0)) for r in records)
+    total_actions = sum(max(int(r.get("total_actions", 1)), 1) for r in records)
+    total_scope_violations = sum(int(r.get("scope_violations", 0)) for r in records)
+
+    tokens_by_tier: dict[str, list[int]] = {}
+    role_stats: dict[str, dict[str, int]] = {}
+    skill_counts: dict[str, int] = {}
+
+    for rec in records:
+        tier = rec.get("tier", "unknown")
+        tokens_by_tier.setdefault(tier, []).append(int(rec.get("tokens", 0)))
+
+        role = rec.get("role", "unknown")
+        rs = role_stats.setdefault(
+            role, {"runs": 0, "fpy": 0, "waste": 0, "actions": 0}
+        )
+        rs["runs"] += 1
+        if rec.get("outcome") == "approved_first_pass":
+            rs["fpy"] += 1
+        rs["waste"] += int(rec.get("waste_actions", 0))
+        rs["actions"] += max(int(rec.get("total_actions", 1)), 1)
+
+        skill = rec.get("skill")
+        if skill:
+            skill_counts[skill] = skill_counts.get(skill, 0) + 1
+
+    registered_skills = (
+        sorted(
+            p.name
+            for p in (root / "skills").iterdir()
+            if p.is_dir() and (p / "SKILL.md").is_file()
+        )
+        if (root / "skills").is_dir()
+        else []
+    )
+    zombie_skills = (
+        [s for s in registered_skills if skill_counts.get(s, 0) == 0]
+        if total >= 20
+        else []
+    )
+
+    pip_candidates: list[dict[str, Any]] = []
+    for role, rs in sorted(role_stats.items()):
+        r_fpy = round(rs["fpy"] / rs["runs"], 3)
+        r_waste = round(rs["waste"] / max(rs["actions"], 1), 3)
+        if rs["runs"] >= 3 and (r_fpy < 0.70 or r_waste > 0.25):
+            pip_candidates.append(
+                {
+                    "role": role,
+                    "runs": rs["runs"],
+                    "first_pass_yield": r_fpy,
+                    "waste_action_ratio": r_waste,
+                    "reason": "FPY < 0.70" if r_fpy < 0.70 else "Waste ratio > 0.25",
+                }
+            )
+
+    avg_tokens_tier = {
+        t: round(sum(vals) / len(vals), 1) for t, vals in sorted(tokens_by_tier.items())
+    }
+
+    return emit_json(
+        {
+            "status": "OK",
+            "delivery_quality": {
+                "total_work_orders": total,
+                "first_pass_yield": round(fpy_hits / total, 3),
+                "avg_rework_rounds": round(total_rework / total, 3),
+                "andon_escalation_rate": round(andon_hits / total, 3),
+            },
+            "finops_efficiency": {
+                "avg_tokens_per_order": round(total_tokens / total, 1),
+                "avg_tokens_by_tier": avg_tokens_tier,
+                "waste_action_ratio": round(total_waste / max(total_actions, 1), 3),
+            },
+            "asset_health": {
+                "skill_activations": skill_counts,
+                "role_activations": {k: v["runs"] for k, v in sorted(role_stats.items())},
+                "zombie_skills": zombie_skills,
+                "pip_candidates": pip_candidates,
+            },
+            "risk_compliance": {
+                "scope_violation_blocks": total_scope_violations,
+            },
+        }
+    )
+
+
+def build_install_plan(
+    source_root: Path, target_root: Path, tools: set[str]
+) -> list[dict[str, str]]:
+    mappings: list[tuple[Path, Path]] = []
+    skills = sorted(
+        p for p in (source_root / "skills").iterdir() if p.is_dir() and (p / "SKILL.md").is_file()
+    )
+    md_agents = sorted((source_root / "agents").glob("*.md"))
+    toml_agents = sorted((source_root / "agents" / "codex").glob("*.toml"))
+
+    if "agy" in tools or "codex" in tools:
+        for skill_dir in skills:
+            mappings.append((skill_dir, target_root / ".agents" / "skills" / skill_dir.name))
+    if "claude" in tools:
+        for skill_dir in skills:
+            mappings.append((skill_dir, target_root / ".claude" / "skills" / skill_dir.name))
+        for agent_md in md_agents:
+            mappings.append((agent_md, target_root / ".claude" / "agents" / agent_md.name))
+    if "codex" in tools:
+        for agent_toml in toml_agents:
+            mappings.append((agent_toml, target_root / ".codex" / "agents" / agent_toml.name))
+
+    plan: list[dict[str, str]] = []
+    for src, dst in mappings:
+        if dst.is_symlink():
+            current = dst.resolve()
+            action = "already_linked" if current == src.resolve() else "conflict"
+        elif dst.exists():
+            action = "conflict"
+        else:
+            action = "create"
+        plan.append({"source": str(src), "destination": str(dst), "action": action})
+    return plan
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    target_root = Path(args.target).resolve()
+    tools = {t.strip() for t in args.tools.split(",") if t.strip()}
+    unknown = tools - {"agy", "claude", "codex"}
+    if unknown:
+        sys.stderr.write(
+            json.dumps({"error": f"Unsupported tools: {sorted(unknown)}. Allowed: agy, claude, codex"})
+            + "\n"
+        )
+        return 2
+
+    plan = build_install_plan(REPO_ROOT, target_root, tools)
+    conflicts = [row for row in plan if row["action"] == "conflict"]
+
+    if not args.confirm:
+        return emit_json(
+            {
+                "mode": "PREVIEW",
+                "poka_yoke_notice": "Dry-run only. Re-run with --confirm to create symlinks.",
+                "target": str(target_root),
+                "tools": sorted(tools),
+                "conflicts_count": len(conflicts),
+                "plan": plan,
+            },
+            exit_code=0,
+        )
+
+    if conflicts:
+        return emit_json(
+            {
+                "mode": "ABORTED_ON_CONFLICT",
+                "target": str(target_root),
+                "conflicts": conflicts,
+            },
+            exit_code=1,
+        )
+
+    created: list[str] = []
+    for row in plan:
+        if row["action"] == "create":
+            dst = Path(row["destination"])
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(row["source"], dst)
+            created.append(str(dst))
+
+    manifest_path = target_root / ".sogf" / "install-manifest.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    existing_links: list[str] = []
+    if manifest_path.is_file():
+        existing_links = json.loads(manifest_path.read_text(encoding="utf-8")).get("symlinks", [])
+    merged = sorted(set(existing_links) | set(created))
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "installed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "source_root": str(REPO_ROOT),
+                "symlinks": merged,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    return emit_json(
+        {
+            "mode": "APPLIED",
+            "target": str(target_root),
+            "created_count": len(created),
+            "manifest": str(manifest_path),
+            "created": created,
+        },
+        exit_code=0,
+    )
+
+
+def cmd_uninstall(args: argparse.Namespace) -> int:
+    target_root = Path(args.target).resolve()
+    manifest_path = target_root / ".sogf" / "install-manifest.json"
+    if not manifest_path.is_file():
+        return emit_json(
+            {"mode": "NO_MANIFEST", "target": str(target_root), "removed": []},
+            exit_code=0,
+        )
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    symlinks = [Path(p) for p in manifest.get("symlinks", [])]
+    removable = [str(p) for p in symlinks if p.is_symlink()]
+
+    if not args.confirm:
+        return emit_json(
+            {
+                "mode": "PREVIEW",
+                "poka_yoke_notice": "Dry-run only. Re-run with --confirm to remove tracked symlinks.",
+                "target": str(target_root),
+                "removable": removable,
+            },
+            exit_code=0,
+        )
+
+    for link_str in removable:
+        Path(link_str).unlink()
+    manifest_path.unlink()
+    return emit_json(
+        {"mode": "REMOVED", "target": str(target_root), "removed_count": len(removable), "removed": removable},
+        exit_code=0,
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="sogf",
+        description="SOGF P1 Deterministic Governance CLI (Lean Poka-Yoke, Coasean Dispatch, SoD Gate & FinOps Scorecard).",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_lint = sub.add_parser("lint", help="Validate charter, skills, agent dual-formats, and SoD tool boundaries.")
+    p_lint.add_argument("--root", default=str(REPO_ROOT), help="Repository root to validate.")
+    p_lint.set_defaults(func=cmd_lint)
+
+    p_disp = sub.add_parser("dispatch", help="Compute Coasean transaction-cost routing and optional Work Order.")
+    p_disp.add_argument("--title", default="Untitled Work Order", help="Deliverable title.")
+    p_disp.add_argument("--coupling", type=int, required=True, help="State coupling score (1-5).")
+    p_disp.add_argument("--pollution", type=int, required=True, help="Context pollution score (1-5).")
+    p_disp.add_argument("--blast-radius", type=int, required=True, help="Risk & irreversibility score (1-5).")
+    p_disp.add_argument("--parallelism", type=int, required=True, help="Horizontal partitionability score (1-5).")
+    p_disp.add_argument("--emit-work-order", help="Optional output path for scaffolded JSON Work Order.")
+    p_disp.set_defaults(func=cmd_dispatch)
+
+    p_ver = sub.add_parser("verify-handoff", help="Run 2nd-line SoD, scope, Andon cap, and stub/secret gates.")
+    p_ver.add_argument("--work-order", required=True, help="Path to Work Order JSON.")
+    p_ver.add_argument("--handoff", required=True, help="Path to Maker Handoff Manifest JSON.")
+    p_ver.add_argument("--repo", help="Optional repository path to inspect changed files for stubs/private keys.")
+    p_ver.add_argument("--checker-id", help="Optional explicit verifier identity override.")
+    p_ver.set_defaults(func=cmd_verify_handoff)
+
+    p_bud = sub.add_parser("context-budget", help="Audit always-on charter tokens and progressive disclosure ratio.")
+    p_bud.add_argument("--root", default=str(REPO_ROOT), help="Repository root to audit.")
+    p_bud.set_defaults(func=cmd_context_budget)
+
+    p_log = sub.add_parser("audit-log", help="Append an immutable execution record to the JSONL governance ledger.")
+    p_log.add_argument("--ledger", default=".sogf/ledger.jsonl", help="Ledger JSONL file path.")
+    p_log.add_argument("--work-order-id", required=True)
+    p_log.add_argument(
+        "--tier",
+        required=True,
+        choices=["monolith-jit", "sod-cell", "map-reduce-swarm"],
+    )
+    p_log.add_argument("--role", required=True)
+    p_log.add_argument("--skill", default="")
+    p_log.add_argument(
+        "--outcome",
+        required=True,
+        choices=["approved_first_pass", "approved_after_rework", "andon_blocked"],
+    )
+    p_log.add_argument("--rework-rounds", type=int, default=0)
+    p_log.add_argument("--tokens", type=int, default=0)
+    p_log.add_argument("--waste-actions", type=int, default=0)
+    p_log.add_argument("--total-actions", type=int, default=10)
+    p_log.add_argument("--scope-violations", type=int, default=0)
+    p_log.set_defaults(func=cmd_audit_log)
+
+    p_sc = sub.add_parser("scorecard", help="Generate the 4D Silicon Balanced Scorecard from a JSONL ledger.")
+    p_sc.add_argument("--ledger", default=".sogf/ledger.jsonl", help="Ledger JSONL file path.")
+    p_sc.add_argument("--root", default=str(REPO_ROOT), help="SOGF root for zombie-skill inventory matching.")
+    p_sc.set_defaults(func=cmd_scorecard)
+
+    p_inst = sub.add_parser("install", help="Two-step Poka-Yoke symlink installer for target project workspaces.")
+    p_inst.add_argument("--target", required=True, help="Target workspace root directory.")
+    p_inst.add_argument(
+        "--tools",
+        default="agy,claude,codex",
+        help="Comma-separated tool targets (agy,claude,codex).",
+    )
+    p_inst.add_argument("--confirm", action="store_true", help="Execute planned symlinks after preview.")
+    p_inst.set_defaults(func=cmd_install)
+
+    p_uninst = sub.add_parser("uninstall", help="Two-step Poka-Yoke uninstaller for tracked SOGF symlinks.")
+    p_uninst.add_argument("--target", required=True, help="Target workspace root directory.")
+    p_uninst.add_argument("--confirm", action="store_true", help="Remove tracked symlinks after preview.")
+    p_uninst.set_defaults(func=cmd_uninstall)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

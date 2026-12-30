@@ -1,0 +1,14 @@
+{
+  "name": "sogf",
+  "displayName": "SOGF Silicon Governance",
+  "version": "0.1.0",
+  "description": "Silicon Organization & Governance Framework: Coasean multi-agent dispatch, Lean Poka-Yoke/Andon ops, Maker-Checker Segregation of Duties, Silicon HR Scorecards, and SECI evolution.",
+  "logo": "docs/assets/mark.svg",
+  "author": "AllenDEricDAlexander",
+  "repository": "https://github.com/AllenDEricDAlexander/SOGF",
+  "suggestedPrompts": [
+    "Evaluate this complex architecture task with sogf-dispatch and issue RACI Work Orders",
+    "Execute this multi-module implementation using Maker-Checker Segregation of Duties",
+    "Audit our workspace context budget and generate a 4D Silicon Balanced Scorecard"
+  ]
+}

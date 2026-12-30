@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Governance Lint & Unit Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run SOGF catalog & SoD lint
+        run: ./bin/sogf lint --root .
+
+      - name: Verify Zero-Based Context Budget
+        run: ./bin/sogf context-budget --root .
+
+      - name: Smoke-test sample handoff & scorecard
+        run: |
+          ./bin/sogf verify-handoff \
+            --work-order examples/sample-work-order.json \
+            --handoff examples/sample-handoff.json
+          ./bin/sogf scorecard --ledger examples/sample-ledger.jsonl --root .
+
+      - name: Run unit test suite
+        run: python3 -m unittest discover -s tests -v

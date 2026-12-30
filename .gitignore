@@ -1,0 +1,10 @@
+# Runtime ledgers, snapshots, and temporary work orders
+.sogf/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+
+# OS metadata
+.DS_Store
+Thumbs.db
