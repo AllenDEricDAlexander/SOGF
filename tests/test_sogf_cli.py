@@ -59,6 +59,10 @@ class TestSogfCli(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertEqual(t1["tier"], "monolith-jit")
+        self.assertEqual(t1["min_subagents"], 0)
+        self.assertEqual(t1["recommended_wip"], 1)
+        self.assertIn("wave_1_execution", t1["execution_waves"])
+        self.assertEqual(t1["anti_collapse_rule"], "Direct Tier 1 execution")
 
         # High blast radius, moderate pollution -> Tier 2 sod-cell + work order
         with tempfile.TemporaryDirectory() as tmp:
@@ -81,7 +85,39 @@ class TestSogfCli(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(t2["tier"], "sod-cell")
             self.assertIn("sogf-checker", t2["recommended_roles"])
+            self.assertIn("sogf-scout", t2["recommended_roles"])
+            self.assertGreaterEqual(t2["min_subagents"], 2)
+            self.assertIn("wave_1_discovery", t2["execution_waves"])
+            self.assertIn("wave_2_execution", t2["execution_waves"])
+            self.assertIn("wave_3_verification", t2["execution_waves"])
+            self.assertIn("(min_subagents >= 2)", t2["anti_collapse_rule"])
+            self.assertIn("single-subagent collapse", t2["anti_collapse_rule"])
             self.assertTrue(wo_file.is_file())
+            wo_json = json.loads(wo_file.read_text(encoding="utf-8"))
+            self.assertEqual(wo_json["execution_waves"], t2["execution_waves"])
+
+        # Parallelism = 3, low coupling -> Tier 3 map-reduce-swarm with multi-wave blueprint
+        code, t3_mid = run_cli(
+            "dispatch",
+            "--title",
+            "Fullstack 3-module feature slice",
+            "--coupling",
+            "2",
+            "--pollution",
+            "3",
+            "--blast-radius",
+            "3",
+            "--parallelism",
+            "3",
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(t3_mid["tier"], "map-reduce-swarm")
+        self.assertGreaterEqual(t3_mid["min_subagents"], 4)
+        self.assertIn("wave_1_discovery", t3_mid["execution_waves"])
+        self.assertIn("wave_2_execution", t3_mid["execution_waves"])
+        self.assertIn("wave_3_verification", t3_mid["execution_waves"])
+        self.assertIn("(min_subagents >= 3)", t3_mid["anti_collapse_rule"])
+        self.assertIn("single-subagent collapse", t3_mid["anti_collapse_rule"])
 
         # High parallelism, low coupling -> Tier 3 map-reduce-swarm
         code, t3 = run_cli(
@@ -100,6 +136,39 @@ class TestSogfCli(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(t3["tier"], "map-reduce-swarm")
         self.assertLessEqual(t3["recommended_wip"], 5)
+
+        # High-coupling safety brake (c=4, p=4, b=4, s=4) blocks swarm and routes to sod-cell
+        code, t_brake = run_cli(
+            "dispatch",
+            "--title",
+            "Tightly coupled 4-file state machine",
+            "--coupling",
+            "4",
+            "--pollution",
+            "4",
+            "--blast-radius",
+            "4",
+            "--parallelism",
+            "4",
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(t_brake["tier"], "sod-cell")
+
+        # Out-of-range inputs (0, 6) rejected with exit code 2
+        for bad_field, bad_val in (("--coupling", "0"), ("--parallelism", "6")):
+            args_map = {
+                "--coupling": "2",
+                "--pollution": "2",
+                "--blast-radius": "2",
+                "--parallelism": "2",
+            }
+            args_map[bad_field] = bad_val
+            flat_args = ["dispatch", "--title", "Invalid bounds"]
+            for k, v in args_map.items():
+                flat_args.extend([k, v])
+            bad_code, bad_err = run_cli(*flat_args)
+            self.assertEqual(bad_code, 2)
+            self.assertIn("must be in 1..5", bad_err.get("error", ""))
 
     def test_verify_handoff_enforces_sod_scope_and_andon_caps(self) -> None:
         # Sample valid handoff passes
@@ -145,6 +214,9 @@ class TestSogfCli(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(sample["delivery_quality"]["total_work_orders"], 4)
         self.assertEqual(sample["delivery_quality"]["first_pass_yield"], 0.75)
+        self.assertIn("multi_agent_leverage", sample)
+        self.assertEqual(sample["multi_agent_leverage"]["multi_agent_work_orders"], 3)
+        self.assertEqual(sample["multi_agent_leverage"]["under_delegated_work_orders"], 3)
 
         # Low FPY triggers PIP alert
         with tempfile.TemporaryDirectory() as tmp:
@@ -416,6 +488,214 @@ class TestSogfCli(unittest.TestCase):
             live_text = live_html.read_text(encoding="utf-8")
             self.assertNotIn("__SOGF_SNAPSHOT_JSON__", live_text)
             self.assertNotIn(str(REPO_ROOT), live_text)
+
+    def test_under_delegation_detection_and_simulator_parity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / ".sogf" / "ledger.jsonl"
+
+            # 1. Single-subagent collapse in sod-cell (orchestrator + checker only -> 1 delegated subagent)
+            code, collapsed = run_cli(
+                "post-eval",
+                "--ledger",
+                str(ledger),
+                "--work-order-id",
+                "WO-COLLAPSE-1",
+                "--tier",
+                "sod-cell",
+                "--role",
+                "primary-orchestrator,sogf-checker",
+                "--skill",
+                "sogf-dispatch,sogf-internal-control",
+                "--outcome",
+                "approved_first_pass",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(collapsed["delegated_subagent_count"], 1)
+            self.assertTrue(collapsed["under_delegated"])
+            self.assertTrue(collapsed["seci_recommended"])
+            self.assertIn("expected >= 2", collapsed["delegation_advisory"])
+
+            # 2. Proper Tier 2 delegation (orchestrator + specialist maker + checker -> 2 delegated subagents)
+            code, healthy_t2 = run_cli(
+                "post-eval",
+                "--ledger",
+                str(ledger),
+                "--work-order-id",
+                "WO-HEALTHY-2",
+                "--tier",
+                "sod-cell",
+                "--role",
+                "primary-orchestrator,rust-engineer,sogf-checker",
+                "--skill",
+                "sogf-dispatch,sogf-lean-ops,sogf-internal-control",
+                "--outcome",
+                "approved_first_pass",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(healthy_t2["delegated_subagent_count"], 2)
+            self.assertFalse(healthy_t2["under_delegated"])
+            self.assertNotIn("delegation_advisory", healthy_t2)
+
+            # 3. Proper Tier 3 swarm delegation (orchestrator + scout + 2 makers + checker -> 4 delegated subagents)
+            code, healthy_t3 = run_cli(
+                "post-eval",
+                "--ledger",
+                str(ledger),
+                "--work-order-id",
+                "WO-SWARM-3",
+                "--tier",
+                "map-reduce-swarm",
+                "--role",
+                "sogf-orchestrator,sogf-scout,backend-developer,frontend-developer,sogf-checker",
+                "--skill",
+                "sogf-dispatch,sogf-lean-ops,sogf-internal-control",
+                "--outcome",
+                "approved_first_pass",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(healthy_t3["delegated_subagent_count"], 4)
+            self.assertFalse(healthy_t3["under_delegated"])
+
+            # 4. Scorecard aggregates logical work orders (stripping :<digits>) for multi_agent_leverage
+            code, sc = run_cli("scorecard", "--ledger", str(ledger), "--root", str(REPO_ROOT))
+            self.assertEqual(code, 0)
+            leverage = sc["multi_agent_leverage"]
+            self.assertEqual(leverage["multi_agent_work_orders"], 3)
+            self.assertEqual(leverage["under_delegated_work_orders"], 1)
+            self.assertAlmostEqual(leverage["avg_delegated_roles_tier2_plus"], 2.33, places=2)
+
+        # 5. Simulator parity in dashboard/template.html matches recalibrated Coasean dispatch formula
+        template_text = (REPO_ROOT / "dashboard" / "template.html").read_text(encoding="utf-8")
+        self.assertIn("1.4 * (p - 1) + 1.8 * (s - 1) + 1.3 * (b - 1)", template_text)
+        self.assertIn("1.4 * (c - 1) + 1.6", template_text)
+        self.assertIn("deltaV > 0 && s >= 3 && c <= 3", template_text)
+
+    def test_role_deduplication_mixed_case_and_tier3_boundaries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            # 1. Duplicate role names cannot bypass under_delegated or double-count role_stats
+            dup_ledger = tmp_path / "dup.jsonl"
+            code, dup_res = run_cli(
+                "post-eval",
+                "--ledger",
+                str(dup_ledger),
+                "--work-order-id",
+                "WO-DUP-1",
+                "--tier",
+                "sod-cell",
+                "--role",
+                "primary-orchestrator,sogf-maker,sogf-maker",
+                "--outcome",
+                "approved_first_pass",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(dup_res["roles"], ["primary-orchestrator", "sogf-maker"])
+            self.assertEqual(dup_res["delegated_subagent_count"], 1)
+            self.assertTrue(dup_res["under_delegated"])
+            self.assertEqual(len(dup_ledger.read_text(encoding="utf-8").splitlines()), 2)
+
+            # Distinct numbered shard roles remain distinct subagents
+            code, shards_res = run_cli(
+                "post-eval",
+                "--ledger",
+                str(dup_ledger),
+                "--work-order-id",
+                "WO-SHARDS-1",
+                "--tier",
+                "map-reduce-swarm",
+                "--role",
+                "primary-orchestrator,rust-engineer-1,rust-engineer-2,sogf-checker",
+                "--outcome",
+                "approved_first_pass",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(shards_res["delegated_subagent_count"], 3)
+            self.assertFalse(shards_res["under_delegated"])
+
+            # 2. Mixed-case orchestrator names are stripped case-insensitively
+            case_ledger = tmp_path / "case.jsonl"
+            code, mixed_res = run_cli(
+                "post-eval",
+                "--ledger",
+                str(case_ledger),
+                "--work-order-id",
+                "WO-CASE-1",
+                "--tier",
+                "sod-cell",
+                "--role",
+                "Primary-Orchestrator,SOGF-ORCHESTRATOR,sogf-checker",
+                "--outcome",
+                "approved_first_pass",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(mixed_res["delegated_subagent_count"], 1)
+            self.assertTrue(mixed_res["under_delegated"])
+
+            # 3. Re-logging the same WO-SAME-ID twice is idempotent in scorecard multi_agent_leverage
+            idem_ledger = tmp_path / "idem.jsonl"
+            for role_arg in (
+                "primary-orchestrator,sogf-checker",
+                "PRIMARY-ORCHESTRATOR,SOGF-CHECKER",
+            ):
+                code, _ = run_cli(
+                    "post-eval",
+                    "--ledger",
+                    str(idem_ledger),
+                    "--work-order-id",
+                    "WO-SAME-ID",
+                    "--tier",
+                    "sod-cell",
+                    "--role",
+                    role_arg,
+                    "--outcome",
+                    "approved_first_pass",
+                )
+                self.assertEqual(code, 0)
+
+            code, idem_sc = run_cli("scorecard", "--ledger", str(idem_ledger), "--root", str(REPO_ROOT))
+            self.assertEqual(code, 0)
+            self.assertEqual(idem_sc["multi_agent_leverage"]["multi_agent_work_orders"], 1)
+            self.assertEqual(idem_sc["multi_agent_leverage"]["avg_delegated_roles_tier2_plus"], 1.0)
+            self.assertEqual(idem_sc["multi_agent_leverage"]["under_delegated_work_orders"], 1)
+
+            # 4. Tier 3 map-reduce-swarm exact boundary: 2 delegated -> True, 3 delegated -> False
+            t3_ledger = tmp_path / "t3-boundary.jsonl"
+            code, t3_under = run_cli(
+                "post-eval",
+                "--ledger",
+                str(t3_ledger),
+                "--work-order-id",
+                "WO-T3-TWO",
+                "--tier",
+                "map-reduce-swarm",
+                "--role",
+                "sogf-orchestrator,backend-developer,sogf-checker",
+                "--outcome",
+                "approved_first_pass",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(t3_under["delegated_subagent_count"], 2)
+            self.assertTrue(t3_under["under_delegated"])
+            self.assertIn("expected >= 3", t3_under["delegation_advisory"])
+
+            code, t3_ok = run_cli(
+                "post-eval",
+                "--ledger",
+                str(t3_ledger),
+                "--work-order-id",
+                "WO-T3-THREE",
+                "--tier",
+                "map-reduce-swarm",
+                "--role",
+                "sogf-orchestrator,backend-developer,frontend-developer,sogf-checker",
+                "--outcome",
+                "approved_first_pass",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(t3_ok["delegated_subagent_count"], 3)
+            self.assertFalse(t3_ok["under_delegated"])
+            self.assertNotIn("delegation_advisory", t3_ok)
 
 
 if __name__ == "__main__":

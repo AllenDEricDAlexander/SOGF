@@ -20,16 +20,17 @@ SOGF 面向在 **Antigravity (`agy`)**、**Claude Code**、**OpenAI Codex** 及�
 
 ## 功能特性
 
-- **科斯交易成本动态派单（`sogf-dispatch`）**：通过 `./bin/sogf dispatch` 对耦合度、上下文污染度、爆炸半径与并行分片度（`1`–`5`）进行量化核算，自动路由至 `monolith-jit`（Tier 1 垂直整合）、`sod-cell`（Tier 2 权责分离小组）或 `map-reduce-swarm`（Tier 3 分片特种部队），杜绝形式主义多智能体群聊带来的 Token 税。
-- **物理级不相容职务分离（`Maker != Checker`）**：将拥有写权限的交付专员 `sogf-maker` 与只读侦察员 `sogf-scout`、独立核验官 `sogf-checker` 在工具权限层彻底分离（同时提供 `agents/*.md` 与 `agents/codex/*.toml` 双格式），并由 `./bin/sogf lint` 与 `./bin/sogf verify-handoff` 执行强校验。
-- **丰田精益防呆与安灯停线（`Poka-Yoke` & `Andon Cord`）**：跨项目挂载安装（`./bin/sogf install`）默认处于只读预览模式，仅在传入 `--confirm` 时执行软链写入；强制并发写操作路径互不相交，并在连续 2 次修复失败时触发 `ANDON_BLOCKED` 拉绳停线。
-- **零基上下文预算管理（`92.5%` 渐进式披露率）**：常驻组织宪章 `AGENTS.md` 严格控制在 `950` 估算 Token 以内（上限 `2,000`），`92.5%` 的技能规程与契约体积延迟至按需激活时加载，可通过 `./bin/sogf context-budget` 实时审计。
-- **四维硅基 HR 平衡记分卡与 SECI 双环自进化**：在 `.sogf/ledger.jsonl` 中记录任务遥测，通过 `./bin/sogf scorecard` 核算一次验收通过率（`FPY`）、废动作率以及僵尸资产/PIP 调优告警，并由 `sogf-seci-evolution` 引导丰田 A3 根因复盘与制度沉淀。
+- **科斯交易成本动态派单（`sogf-dispatch`）**：通过 `./bin/sogf dispatch`（`Delta_V = B_split - C_tx`）对耦合度、上下文污染度、爆炸半径与并行分片度（`1`–`5`）进行量化核算，自动路由至 `monolith-jit`（Tier 1 垂直整合，`0` 个子智能体）、`sod-cell`（Tier 2 多角色专员小组，跨波次 `2–5` 个子智能体）或 `map-reduce-swarm`（Tier 3 多波次并行特种集群，跨波次 `3–9` 个子智能体，单波次并发 `WIP <= 5`）。
+- **三波次并行扇出与防退化编排**：在 Tier 2/3 任务中按同步波次推进——**Wave 1 并行侦察**（`2–3` 名只读侦察员并发检索）、**Wave 2 契约冻结矩阵专员并行交付**（冻结共享接口、划分互不相交的 `allowed_paths`，单批次并行调度 `core` 领域专员，杜绝 `Orchestrator [A]` 越俎代庖独占 `[R]` 编码）以及 **Wave 3 独立 / 双视角正交核验**（当 `blast_radius >= 4` 时并发启动 `2` 名正交核验官）。
+- **物理级三方不相容职务分离（`Orchestrator [A] != Maker [R] != Checker [Gate]`）**：将拥有写权限的 `sogf-maker` / `core` 领域专员与只读侦察员 `sogf-scout`、独立核验官 `sogf-checker` 在工具权限层彻底分离（同时提供 `agents/*.md` 与 `agents/codex/*.toml` 双格式），并由 `./bin/sogf lint` 与 `./bin/sogf verify-handoff` 执行强校验。
+- **丰田精益防呆与安灯停线（`Poka-Yoke` & `Andon Cord`）**：跨项目挂载安装（`./bin/sogf install`）默认处于只读预览模式，仅在传入 `--confirm` 时执行软链写入；强制同波次并发写路径互不相交，并在连续 2 次修复失败时触发 `ANDON_BLOCKED` 拉绳停线。
+- **零基上下文预算管理（`> 92%` 渐进式披露率）**：常驻组织宪章 `AGENTS.md` 严格受 `<= 2,000` 估算 Token 上限约束，超过 `92%` 的技能规程与契约体积延迟至按需激活时加载，可通过 `./bin/sogf context-budget` 实时审计。
+- **四维硅基 HR 记分卡、`multi_agent_leverage` 与 SECI 双环进化**：通过 `./bin/sogf post-eval` 与 `audit-log` 在 `.sogf/ledger.jsonl` 中记录多波次遥测，通过 `./bin/sogf scorecard` 核算一次验收通过率（`FPY`）、废动作率、**`multi_agent_leverage`（多智能体杠杆率）**、**`under_delegated`（单子智能体退化告警）**及僵尸资产/PIP 调优清单，并由 `sogf-seci-evolution` 引导丰田 A3 根因复盘。
 
 ## 项目状态
 
 > [!IMPORTANT]
-> SOGF 当前版本为 `v0.1.0`（Beta 阶段）。全部 5 个治理技能、5 个双格式硅基角色与 `bin/sogf` 的 8 项子命令均已在 Ubuntu 与 macOS CI 中通过自动化测试。在 `v1.0.0` 正式版前，工单（Work Order）与交接清单（Handoff Manifest）的 JSON 字段仍可能随 `0.x` 次版本演进。
+> SOGF 当前版本为 `v0.1.0`（Beta 阶段，已内置 SOGF v2 多波次并行与防退化治理架构）。全部 5 个治理技能、5 个双格式硅基角色与 `bin/sogf` 的 11 项子命令均已在 Ubuntu 与 macOS CI 中通过自动化测试。在 `v1.0.0` 正式版前，工单（Work Order）与交接清单（Handoff Manifest）的 JSON 字段仍可能随 `0.x` 次版本演进。
 
 ## 目录
 
@@ -100,11 +101,11 @@ cd SOGF
   "title": "Refactor payment webhook signature verifier",
   "tier": "sod-cell",
   "coasean_economics": {
-    "split_benefit": 10.5,
-    "transaction_cost": 4.3,
-    "delta_v": 6.2
+    "split_benefit": 11.2,
+    "transaction_cost": 3.0,
+    "delta_v": 8.2
   },
-  "mintzberg_mechanism": "Segregation of Duties (Maker != Checker) + Standardization of Skills",
+  "mintzberg_mechanism": "Multi-Role Specialist Cell (Orchestrator != Maker != Checker)",
   "recommended_roles": [
     "sogf-orchestrator",
     "sogf-scout",
@@ -118,7 +119,14 @@ cd SOGF
     "scout": "P2"
   },
   "span_of_control_cap": 5,
-  "recommended_wip": 3
+  "recommended_wip": 3,
+  "min_subagents": 5,
+  "execution_waves": {
+    "wave_1_discovery": "2 read-only scout/analyst subagent(s) in parallel",
+    "wave_2_execution": "2 dedicated core specialist Maker subagent(s) (Orchestrator MUST NOT self-implement [R])",
+    "wave_3_verification": "2 independent read-only Checker subagent(s) in parallel"
+  },
+  "anti_collapse_rule": "Orchestrator [A] must delegate [R] Maker and [Gate] Checker to separate subagents (min_subagents >= 2); single-subagent collapse is a governance anti-pattern."
 }
 ```
 
@@ -165,6 +173,7 @@ SOGF 无需后台常驻进程、网络端口或密钥环境变量。核心参数
 | `--ledger` | `.sogf/ledger.jsonl` | 否 | `audit-log` 与 `scorecard` 使用的追加式审计台账路径（已加入 `.gitignore`） |
 | `--tools` | `agy,claude,codex` | 否 | `install` 目标工具集合：映射至 `.agents/skills`、`.claude/{skills,agents}`、`.codex/agents` |
 | `ALWAYS_ON_TOKEN_CAP` | `2000` tokens | 内置常量 | `lint` 与 `context-budget` 强制约束的 `AGENTS.md` 常驻上下文上限 |
+| `span_of_control_cap` | `WIP <= 5` / 波次 | 内置常量 | **单波次并发上限**（约束同一波次同时运行的子智能体数，而非整项任务的累计子智能体总数） |
 | `max_rework_rounds` | `2` 轮 | 工单配置 | 触发 `ANDON_ESCALATE` 安灯停线升级前的最大返工轮数 |
 
 ## 使用方法
@@ -184,13 +193,24 @@ SOGF 无需后台常驻进程、网络端口或密钥环境变量。核心参数
   --handoff examples/sample-handoff.json
 ```
 
-### 2. 审计上下文预算并输出四维硅基平衡记分卡
+### 2. 审计上下文预算、记录事后评估遥测并输出四维平衡记分卡
 
 ```sh
 # 核算常驻宪章开销与技能渐进式披露率
 ./bin/sogf context-budget --root .
 
-# 基于示例台账计算一次通过率（FPY）、各拓扑平均 Token 与 PIP 调优告警
+# 记录默认开启的多波次角色事后评估（自动核算 multi_agent_leverage 与 under_delegated 退化标记）
+./bin/sogf post-eval \
+  --work-order-id WO-001 \
+  --tier sod-cell \
+  --role "sogf-scout,backend-developer,code-reviewer,qa-expert" \
+  --skill "sogf-dispatch,sogf-lean-ops,sogf-internal-control" \
+  --outcome approved_first_pass \
+  --rework-rounds 0 \
+  --waste-actions 0 \
+  --total-actions 12
+
+# 基于示例台账计算一次通过率（FPY）、multi_agent_leverage、under_delegated 告警与 PIP 调优清单
 ./bin/sogf scorecard --ledger examples/sample-ledger.jsonl --root .
 ```
 
@@ -210,10 +230,10 @@ SOGF 无需后台常驻进程、网络端口或密钥环境变量。核心参数
 
 | 技能名称 | 管理学理论来源 | 运行时职责 |
 | --- | --- | --- |
-| `sogf-dispatch` | 科斯交易成本、明茨伯格、法约尔、RACI | 路由 Tier 1/2/3 组织拓扑，约束管理幅度（`WIP <= 5`），签发强类型工单 |
-| `sogf-lean-ops` | 泰勒科学管理与丰田生产方式（TPS） | 执行 JIT 按需上下文加载、并发写路径隔离、Poka-Yoke 两步门禁与安灯停线 |
-| `sogf-internal-control` | 委托-代理理论与 IIA 内控三道防线 | 强制 `Maker != Checker` 权责分离，针对 5 类奖励黑客（偷工减料）向量独立审校 |
-| `sogf-srm-finops` | HR 职级体系（`P1`–`P4`）与平衡记分卡 | 审计零基上下文预算、一次验收通过率（`FPY`）、僵尸技能识别与 PIP 告警 |
+| `sogf-dispatch` | 科斯交易成本、明茨伯格、法约尔、RACI | 路由 Tier 1/2/3 波次拓扑，约束单波次并发（`WIP <= 5`），签发矩阵工单 |
+| `sogf-lean-ops` | 泰勒科学管理与丰田生产方式（TPS） | 执行 JIT 按需上下文加载、契约冻结与并发写路径隔离、Poka-Yoke 门禁与安灯停线 |
+| `sogf-internal-control` | 委托-代理理论与 IIA 内控三道防线 | 强制 `Orchestrator [A] != Maker [R] != Checker [Gate]` 分离与 Wave 3 双视角核验 |
+| `sogf-srm-finops` | HR 职级体系（`P1`–`P4`）与平衡记分卡 | 审计上下文预算、`FPY`、`multi_agent_leverage`、`under_delegated` 退化告警、僵尸技能与 PIP |
 | `sogf-seci-evolution` | 野中郁次 SECI 螺旋与阿吉里斯双环学习 | 通过 5-Whys 丰田 A3 复盘将返工教训沉淀为 `P1` CLI 检查项或 `SKILL.md` 补丁 |
 
 ### 五大硅基岗位智能体（`agents/*.md` 与 `agents/codex/*.toml`）
@@ -230,7 +250,7 @@ SOGF 无需后台常驻进程、网络端口或密钥环境变量。核心参数
 
 ```text
 .
-├── AGENTS.md                  # 第一层：常驻硅基组织宪章（< 1,000 估算 Token）
+├── AGENTS.md                  # 第一层：常驻硅基组织宪章（<= 2,000 估算 Token 上限）
 ├── plugin.json                # Antigravity 原生插件清单
 ├── .agents/skills.json        # 工作区技能自动发现配置
 ├── bin/sogf                   # P1 零依赖 Python >= 3.11 确定性治理 CLI
@@ -247,13 +267,35 @@ SOGF 无需后台常驻进程、网络端口或密钥环境变量。核心参数
 ```mermaid
 flowchart LR
     Request["复杂任务输入"] --> Dispatch["sogf-dispatch (bin/sogf dispatch)"]
-    Dispatch -->|"Tier 1: Delta_V <= 0"| Mono["单智能体 + JIT SKILL.md"]
-    Dispatch -->|"Tier 2/3: Delta_V > 0 或高风险"| Scout["sogf-scout (只读情报简报)"]
-    Scout --> Maker["sogf-maker (受限路径执行)"]
-    Maker --> Gate["sogf-checker + bin/sogf verify-handoff"]
-    Gate -->|"APPROVED"| Audit["bin/sogf audit-log & scorecard"]
-    Gate -->|"REWORK (<= 2) / ANDON"| Dispatch
+    Dispatch -->|"Tier 1: Delta_V <= 0 且 blast_radius <= 2"| Mono["单智能体 + JIT SKILL.md (0 个子智能体)"]
+    Dispatch -->|"Tier 2 (2-5) / Tier 3 (3-9 个子智能体)"| W1["Wave 1: 并行侦察 (2-3 名只读侦察员 [C])"]
+    W1 --> Freeze["冻结共享接口契约 & 划分互不相交 allowed_paths"]
+    Freeze --> W2["Wave 2: 矩阵专员并行交付 (core 领域专员 [R], WIP <= 5/波次)"]
+    W2 --> W3["Wave 3: 独立 / 双视角正交核验 ([Gate]) + verify-handoff"]
+    W3 -->|"APPROVED"| Audit["post-eval & scorecard (multi_agent_leverage)"]
+    W3 -->|"REWORK (<= 2) / ANDON"| Dispatch
 ```
+
+### 科斯交易成本公式与拓扑分层阈值
+
+`./bin/sogf dispatch` 基于四项 `1`–`5` 维度的量化输入（`coupling`、`pollution`、`blast_radius`、`parallelism`）确定性核算多智能体拆分净收益：
+
+- `B_split = 1.4*(pollution - 1) + 1.8*(parallelism - 1) + 1.3*(blast_radius - 1)`
+- `C_tx = 1.4*(coupling - 1) + 1.6`
+- `Delta_V = B_split - C_tx`
+
+| 拓扑层级 | 确定性触发阈值 | 组织形态与子智能体规模 | 核心治理契约 |
+| --- | --- | --- | --- |
+| **Tier 1 (`monolith-jit`)** | `Delta_V <= 0` 且 `blast_radius <= 2` | **垂直整合（`0` 个子智能体）** | 主智能体按需（JIT）加载领域 `SKILL.md` 原地闭环，零交接序列化税 |
+| **Tier 2 (`sod-cell`)** | `blast_radius >= 3` 或 `Delta_V > 0`（当 `parallelism < 3` 或 `coupling > 3`） | **多角色专员小组（跨波次 `2–5` 个独立子智能体）** | 跨波次强制 `Orchestrator [A] != Maker [R] != Checker [Gate]` 三方权责分离 |
+| **Tier 3 (`map-reduce-swarm`)** | `Delta_V > 0`、`parallelism >= 3`（覆盖 `2–3+` 个独立模块或全栈分层）且 `coupling <= 3` | **多波次并行特种集群（跨波次 `3–9` 个子智能体，单波次并发 `WIP <= 5`）** | 契约冻结后单批次并行派发矩阵专员，严格锁定互不相交的 `allowed_paths` |
+
+### 三波次并行扇出与防单智能体退化机制
+
+1. **Wave 1（并行侦察发现）**：当任务涉及检索 `>= 4` 个文件或 `>= 2` 个子系统时，在同一批次并发派出 `2–3` 名只读 `sogf-scout` 或领域 `[C]` 分析角色，吸收检索噪声并返回 `<= 80` 行带精确引用的情报简报。
+2. **Wave 2（契约冻结与矩阵专员并行交付）**：先冻结共享接口契约并切分互不相交的 `allowed_paths`，再于单批次并发启动匹配的 `core` 领域专员——`Orchestrator [A]` 专注架构统筹与仲裁，**绝不独占包揽 `[R]` 编码实现**。
+3. **Wave 3（独立 / 双视角正交核验）**：启动独立上下文的只读 Checker 执行冷核验；当 `blast_radius >= 4` 时，并发派出 **`2` 名正交核验官**（如 `code-reviewer` 审查架构/安全不变量 + `qa-expert` / `sogf-checker` 复现业务 DoD 与边界测试）。
+4. **单波次 `WIP <= 5` 语义与防退化遥测**：`WIP <= 5` 是**单波次并发上限**（而非整项任务的累计子智能体上限）。`./bin/sogf post-eval` 与 `./bin/sogf scorecard` 持续追踪 **`multi_agent_leverage`**，一旦 Tier 2/3 任务退化为单子智能体串行包办，即自动标记 **`under_delegated`** 告警。
 
 完整的五层治理架构、科斯交易成本数学模型与碳基/硅基反模式对比请参阅 [docs/architecture.md](docs/architecture.md)。
 

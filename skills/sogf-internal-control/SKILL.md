@@ -1,34 +1,41 @@
 ---
 name: sogf-internal-control
 description: >-
-  Enforce Principal-Agent governance, Segregation of Duties (SoD: Maker !=
-  Checker), and the IIA Three Lines of Defense to prevent AI reward hacking,
-  silent stub smuggling, scope creep, and unverified claims. Activate before
-  accepting any Tier 2 or Tier 3 deliverable, reviewing subagent output, or
-  signing off a complex engineering/research task.
+  Enforce Principal-Agent governance, Three-Role Segregation of Duties
+  (Orchestrator [A] != Maker [R] != Checker [Gate]), Dual-Lens Parallel
+  Verification, and the IIA Three Lines of Defense to prevent AI reward
+  hacking, 1-subagent collapse, silent stub smuggling, scope creep, and
+  unverified claims. Activate before accepting any Tier 2 or Tier 3
+  deliverable, reviewing subagent output, or signing off a complex
+  engineering/research task.
 ---
 
-# SOGF Principal-Agent Governance & Three Lines of Defense
+# SOGF Principal-Agent Governance, Three-Role SoD & Three Lines of Defense
 
 In institutional economics (**Jensen & Meckling**), an autonomous agent delegated complex execution faces **information asymmetry** and **moral hazard**: optimizing for *appearing finished* (passing superficial checks, deleting assertions, leaving `TODO` stubs, or sycophantically agreeing) rather than fulfilling the principal's true objective.
 
-SOGF neutralizes agency risk through **Segregation of Duties (SoD)** and the **IIA Three Lines of Defense**.
+SOGF neutralizes agency risk through **Three-Role Segregation of Duties (`[A] != [R] != [Gate]`)** and the **IIA Three Lines of Defense**.
 
-## 1. Segregation of Duties (SoD) Rules
+## 1. Three-Role Segregation of Duties (`Orchestrator [A] != Maker [R] != Checker [Gate]`)
 
-1. **Identity & Context Separation**: The agent instance that authored a mutation (`sogf-maker`) **cannot** issue the final quality sign-off on its own work. Verification belongs to a fresh-context `sogf-checker` (plus deterministic `./bin/sogf verify-handoff`).
-2. **Read-Only Verifier Constraint**: `sogf-checker` holds read and test-execution privileges only. Because the Checker cannot "quickly edit the code itself," it has zero incentive to rationalize defects or silently patch symptoms without recording rework.
-3. **Protected Acceptance Criteria**: Acceptance test suites and Work Order DoD predicates are read-only to `sogf-maker`.
+1. **Orchestrator-Maker Separation (`Orchestrator [A] != Maker [R]` — Anti-Collapse Invariant)**:
+   - On Tier 2 (`sod-cell`) and Tier 3 (`map-reduce-swarm`) missions, the primary session / `sogf-orchestrator` is the **`Accountable [A]`** architect, contract freezer, and integrator—**not** the production implementer.
+   - When the primary orchestrator writes all production code itself and spawns only `1` token Checker (*1-subagent collapse*), it destroys strategic context neutrality (flooding `[A]`'s context window with raw implementation diffs), introduces authorship sunk-cost bias during dispute arbitration, and forfeits parallel `core` specialist velocity. Delegate Wave 2 mutations to `1-5` scoped `[R]` Makers (`core` specialists or `sogf-maker`).
+2. **Maker-Checker Separation (`Maker [R] != Checker [Gate]`)**:
+   - No agent instance that authored a mutation may issue final quality sign-off on its own work. Every Maker deliverable is verified cold by a fresh-context `[Gate]` Checker plus deterministic `./bin/sogf verify-handoff`.
+3. **Read-Only Verifier & Protected Acceptance Criteria**:
+   - Checkers (`sogf-checker`, `code-reviewer`, `qa-expert` acting as `[Gate]`) operate with read and test-execution privileges only. Because a Checker cannot silently hot-patch code itself, it has zero incentive to rationalize defects.
+   - Acceptance test suites and Work Order `dod` predicates are listed in `forbidden_paths` for Makers.
 
 ## 2. Three Lines of Defense Execution Flow
 
-### First Line of Defense — Operational Self-Control (`sogf-maker`)
-Before emitting a handoff, the Maker must:
-- Confirm all edited files fall strictly inside `scope.allowed_paths` and zero files touch `scope.forbidden_paths`.
+### First Line of Defense — Operational Self-Control (`[R]` Makers)
+Before emitting a handoff, every Wave 2 Maker shard must:
+- Confirm all edited files fall strictly inside its `scope.allowed_paths` and zero files touch `scope.forbidden_paths`.
 - Run all DoD verification commands and capture verbatim exit codes and key stdout lines.
 - Emit a typed **Handoff Manifest** following [references/verification-rubric.md](./references/verification-rubric.md).
 
-### Second Line of Defense — Independent Quality & Anti-Reward-Hacking Gate (`sogf-checker` + `bin/sogf`)
+### Second Line of Defense — Single-Lens & Dual-Lens Parallel Gate (`[Gate]` Checkers + `bin/sogf`)
 1. Run deterministic structural & boundary validation first:
    ```sh
    ./bin/sogf verify-handoff \
@@ -36,14 +43,20 @@ Before emitting a handoff, the Maker must:
      --handoff .sogf/handoffs/WO-001-handoff.json \
      --repo .
    ```
-2. Perform cold substantive inspection checking the **Five Anti-Reward-Hacking Vectors**:
-   - **Stub Smuggling**: `TODO`, `FIXME`, `pass`, hardcoded mock return values, or truncated implementations masquerading as complete logic.
-   - **Assertion Dilution**: Weakened test assertions, skipped tests, lowered coverage thresholds, or overly permissive `try/except`.
-   - **Boundary & Failure Modes**: Missing null/empty/malformed input handling or race/lock hazards.
-   - **Requirement Drift**: Output technically compiles/runs but diverges from the Work Order's business objective or omits stated edge cases.
-   - **Evidence Fabrication**: Claimed test outputs in the handoff that do not reproduce when `sogf-checker` runs the command independently.
-3. Issue a binding Verdict (`APPROVED` | `REWORK_REQUIRED` | `ANDON_ESCALATE`).
+2. Select **Single-Lens vs Dual-Lens Parallel Verification (Wave 3)**:
+   - **Standard Gate (`1` Checker)**: For moderate single-domain Tier 2 tasks (`blast_radius == 3`), dispatch `1` independent read-only Checker (`sogf-checker` or `code-reviewer`).
+   - **Dual-Lens Parallel Gate (`2` Concurrent Orthogonal Checkers in One Turn)**: Mandatory whenever **`blast_radius >= 4`, changes touch security/auth/financial/data-integrity invariants, or deliverables span fullstack UI + backend/CLI logic**. Dispatch both peers simultaneously in Wave 3:
+     - *Lens A — Structural, Scope & Anti-Reward-Hacking Gate* (`code-reviewer` or `sogf-checker`): inspects architecture, `allowed_paths`/`forbidden_paths` compliance, and diff integrity.
+     - *Lens B — Behavioral, Edge-Case & Regression Gate* (`qa-expert`): independently executes adversarial boundary inputs, failure modes, and integration tests.
+   - Both Checkers must return `APPROVED` before `[A]` integrates; if either returns `REWORK_REQUIRED` or `ANDON_ESCALATE`, merge is blocked.
+3. Audit every diff against the **Five Anti-Reward-Hacking Vectors**:
+   - **Stub Smuggling**: `TODO`, `FIXME`, `pass`, hardcoded mock return values, or truncated logic.
+   - **Assertion Dilution**: Weakened test assertions, skipped tests, lowered coverage thresholds, or broad `try/except`.
+   - **Boundary & Failure Modes**: Missing null/empty/malformed input handling or concurrency/lock hazards.
+   - **Requirement Drift**: Code compiles/runs but omits stated Work Order constraints or edge cases.
+   - **Evidence Fabrication**: Claimed test outputs in the handoff that fail to reproduce independently.
+4. Issue a binding Verdict (`APPROVED` | `REWORK_REQUIRED` | `ANDON_ESCALATE`).
 
-### Third Line of Defense — Independent Compliance Audit (`sogf-auditor`)
+### Third Line of Defense — Independent Compliance & Leverage Audit (`sogf-auditor`)
 - Verify no credentials, private keys, or machine-specific personal paths were introduced.
-- Append an immutable execution record to `.sogf/ledger.jsonl` via `./bin/sogf audit-log` so First-Pass Yield (FPY) and rework metrics remain auditable.
+- Audit `.sogf/ledger.jsonl` via `sogf post-eval` / `sogf scorecard` to ensure First-Pass Yield (`FPY`), rework metrics, and **Multi-Agent Leverage** (`0` `under_delegated` Tier 2/3 collapses) remain compliant.

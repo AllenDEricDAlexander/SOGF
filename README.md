@@ -20,16 +20,17 @@ SOGF is designed for developers and engineering teams orchestrating complex task
 
 ## Features
 
-- **Coasean transaction-cost router (`sogf-dispatch`)**: Scores coupling, context pollution, blast radius, and parallelism (`1`–`5`) via `./bin/sogf dispatch` to route work into `monolith-jit` (Tier 1), `sod-cell` (Tier 2), or `map-reduce-swarm` (Tier 3) without ceremonial multi-agent token bloat.
-- **Physical Segregation of Duties (`Maker != Checker`)**: Separates write-enabled `sogf-maker` instances from read-only `sogf-scout` and `sogf-checker` role definitions (available in both `agents/*.md` and `agents/codex/*.toml`), enforced deterministically by `./bin/sogf lint` and `./bin/sogf verify-handoff`.
-- **Lean TPS error-proofing (`Poka-Yoke` & `Andon Cord`)**: Defaults workspace installation (`./bin/sogf install`) to read-only preview mode until `--confirm` is supplied, isolates parallel write scopes, and caps blind repair loops at 2 attempts before `ANDON_BLOCKED` escalation.
-- **Zero-based context FinOps (`92.5%` progressive disclosure)**: Keeps the always-on `AGENTS.md` charter under `950` estimated tokens (`<= 2,000` cap) and defers `92.5%` of skill/schema tokens until on-demand activation, audited via `./bin/sogf context-budget`.
-- **4D Silicon HR Scorecard and SECI double-loop evolution**: Logs execution telemetry to `.sogf/ledger.jsonl`, computes First-Pass Yield (`FPY`), Waste Action Ratio, and PIP/Zombie alerts via `./bin/sogf scorecard`, and guides Toyota A3 postmortems via `sogf-seci-evolution`.
+- **Coasean transaction-cost router (`sogf-dispatch`)**: Scores coupling, context pollution, blast radius, and parallelism (`1`–`5`) via `./bin/sogf dispatch` (`Delta_V = B_split - C_tx`) to route work into `monolith-jit` (Tier 1, `0` subagents), `sod-cell` (Tier 2 Multi-Role Specialist Cell, `2–5` subagents across waves), or `map-reduce-swarm` (Tier 3 Multi-Wave Parallel Swarm, `3–9` subagents across waves, `WIP <= 5` concurrent per wave).
+- **Three-wave parallel fan-out & anti-collapse orchestration**: Executes Tier 2/3 missions in synchronized waves—**Wave 1 Parallel Discovery** (`2–3` concurrent read-only scouts), **Wave 2 Contract-Frozen Parallel Matrix Makers** (disjoint `allowed_paths` across `core` domain specialists; `Orchestrator [A]` never hoards `[R]` implementation), and **Wave 3 Independent / Dual-Lens Verification** (`2` orthogonal Checkers when `blast_radius >= 4`).
+- **Physical Segregation of Duties (`Orchestrator [A] != Maker [R] != Checker [Gate]`)**: Separates write-enabled `sogf-maker` / `core` specialists from read-only `sogf-scout` and `sogf-checker` role definitions (available in both `agents/*.md` and `agents/codex/*.toml`), enforced deterministically by `./bin/sogf lint` and `./bin/sogf verify-handoff`.
+- **Lean TPS error-proofing (`Poka-Yoke` & `Andon Cord`)**: Defaults workspace installation (`./bin/sogf install`) to read-only preview mode until `--confirm` is supplied, isolates parallel write scopes per wave, and caps blind repair loops at 2 attempts before `ANDON_BLOCKED` escalation.
+- **Zero-based context FinOps (`> 92%` progressive disclosure)**: Enforces a strict `<= 2,000` estimated token cap on the always-on `AGENTS.md` charter and defers `> 92%` of skill/schema tokens until on-demand activation, audited via `./bin/sogf context-budget`.
+- **4D Silicon HR Scorecard, `multi_agent_leverage`, and SECI evolution**: Logs execution telemetry via `./bin/sogf post-eval` and `audit-log` to `.sogf/ledger.jsonl`, computes First-Pass Yield (`FPY`), Waste Action Ratio, **`multi_agent_leverage`**, **`under_delegated`** single-subagent collapse flags, and PIP/Zombie alerts via `./bin/sogf scorecard`, and guides Toyota A3 postmortems via `sogf-seci-evolution`.
 
 ## Project Status
 
 > [!IMPORTANT]
-> SOGF is currently at `v0.1.0` (Beta). All 5 skills, 5 dual-format subagent roles, and 8 `bin/sogf` CLI subcommands are verified in CI across Ubuntu and macOS. JSON schemas for Work Orders and Handoff Manifests may evolve in minor `0.x` releases prior to `v1.0.0`.
+> SOGF is currently at `v0.1.0` (Beta, with SOGF v2 Wave-Parallel & Anti-Collapse Governance). All 5 skills, 5 dual-format subagent roles, and 11 `bin/sogf` CLI subcommands are verified in CI across Ubuntu and macOS. JSON schemas for Work Orders and Handoff Manifests may evolve in minor `0.x` releases prior to `v1.0.0`.
 
 ## Contents
 
@@ -100,11 +101,11 @@ Expected output:
   "title": "Refactor payment webhook signature verifier",
   "tier": "sod-cell",
   "coasean_economics": {
-    "split_benefit": 10.5,
-    "transaction_cost": 4.3,
-    "delta_v": 6.2
+    "split_benefit": 11.2,
+    "transaction_cost": 3.0,
+    "delta_v": 8.2
   },
-  "mintzberg_mechanism": "Segregation of Duties (Maker != Checker) + Standardization of Skills",
+  "mintzberg_mechanism": "Multi-Role Specialist Cell (Orchestrator != Maker != Checker)",
   "recommended_roles": [
     "sogf-orchestrator",
     "sogf-scout",
@@ -118,7 +119,14 @@ Expected output:
     "scout": "P2"
   },
   "span_of_control_cap": 5,
-  "recommended_wip": 3
+  "recommended_wip": 3,
+  "min_subagents": 5,
+  "execution_waves": {
+    "wave_1_discovery": "2 read-only scout/analyst subagent(s) in parallel",
+    "wave_2_execution": "2 dedicated core specialist Maker subagent(s) (Orchestrator MUST NOT self-implement [R])",
+    "wave_3_verification": "2 independent read-only Checker subagent(s) in parallel"
+  },
+  "anti_collapse_rule": "Orchestrator [A] must delegate [R] Maker and [Gate] Checker to separate subagents (min_subagents >= 2); single-subagent collapse is a governance anti-pattern."
 }
 ```
 
@@ -165,6 +173,7 @@ SOGF operates without daemon processes, network ports, or environment secrets. R
 | `--ledger` | `.sogf/ledger.jsonl` | No | Append-only JSONL execution ledger for `audit-log` and `scorecard` (gitignored) |
 | `--tools` | `agy,claude,codex` | No | Target tool layouts for `install`: `.agents/skills`, `.claude/{skills,agents}`, `.codex/agents` |
 | `ALWAYS_ON_TOKEN_CAP` | `2000` tokens | Built-in | Maximum estimated token ceiling for root `AGENTS.md` enforced by `lint` and `context-budget` |
+| `span_of_control_cap` | `WIP <= 5` / wave | Built-in | **Per-wave concurrency limit** (caps simultaneously active subagents per wave, not total mission subagents) |
 | `max_rework_rounds` | `2` rounds | Work Order | Maximum repair cycles before `verify-handoff` triggers `ANDON_ESCALATE` |
 
 ## Usage
@@ -184,13 +193,24 @@ SOGF operates without daemon processes, network ports, or environment secrets. R
   --handoff examples/sample-handoff.json
 ```
 
-### 2. Audit Context FinOps and Generate the 4D Silicon Balanced Scorecard
+### 2. Audit Context FinOps, Log Post-Eval Telemetry, and Generate the 4D Scorecard
 
 ```sh
 # Measure always-on charter overhead and skill progressive disclosure ratio
 ./bin/sogf context-budget --root .
 
-# Compute First-Pass Yield (FPY), token averages by tier, and PIP alerts
+# Record default-on post-task evaluation across multi-wave roles (tracks multi_agent_leverage & under_delegated)
+./bin/sogf post-eval \
+  --work-order-id WO-001 \
+  --tier sod-cell \
+  --role "sogf-scout,backend-developer,code-reviewer,qa-expert" \
+  --skill "sogf-dispatch,sogf-lean-ops,sogf-internal-control" \
+  --outcome approved_first_pass \
+  --rework-rounds 0 \
+  --waste-actions 0 \
+  --total-actions 12
+
+# Compute First-Pass Yield (FPY), multi_agent_leverage, under_delegated flags, and PIP alerts
 ./bin/sogf scorecard --ledger examples/sample-ledger.jsonl --root .
 ```
 
@@ -210,10 +230,10 @@ SOGF operates without daemon processes, network ports, or environment secrets. R
 
 | Skill Name | Management Science Origin | Runtime Responsibility |
 | --- | --- | --- |
-| `sogf-dispatch` | Coase Transaction Costs, Mintzberg, Fayol, RACI | Routes tasks into Tier 1/2/3 topologies, caps `WIP <= 5`, and issues typed Work Orders |
-| `sogf-lean-ops` | Taylorism & Toyota Production System (TPS) | Enforces JIT context loading, disjoint parallel write locks, Poka-Yoke gates, and Andon halts |
-| `sogf-internal-control` | Principal-Agent Theory & IIA Three Lines of Defense | Enforces `Maker != Checker` SoD and audits against 5 reward-hacking vectors |
-| `sogf-srm-finops` | HR Job Grading (`P1`–`P4`) & Balanced Scorecard | Audits zero-based context budgets, First-Pass Yield (`FPY`), Zombie skills, and PIP alerts |
+| `sogf-dispatch` | Coase Transaction Costs, Mintzberg, Fayol, RACI | Routes Tier 1/2/3 wave topologies, bounds per-wave `WIP <= 5`, and issues Matrix Work Orders |
+| `sogf-lean-ops` | Taylorism & Toyota Production System (TPS) | Enforces JIT context loading, contract-frozen disjoint `allowed_paths`, Poka-Yoke gates, and Andon halts |
+| `sogf-internal-control` | Principal-Agent Theory & IIA Three Lines of Defense | Enforces `Orchestrator [A] != Maker [R] != Checker [Gate]` SoD and dual-lens Wave-3 verification |
+| `sogf-srm-finops` | HR Job Grading (`P1`–`P4`) & Balanced Scorecard | Audits context budgets, `FPY`, `multi_agent_leverage`, `under_delegated` collapse flags, Zombie skills, and PIPs |
 | `sogf-seci-evolution` | Nonaka SECI Spiral & Argyris Double-Loop Learning | Runs 5-Whys Toyota A3 retrospectives to upgrade `P1` CLI checks or `SKILL.md` SOPs |
 
 ### Silicon Workforce Agents (`agents/*.md` and `agents/codex/*.toml`)
@@ -230,7 +250,7 @@ SOGF operates without daemon processes, network ports, or environment secrets. R
 
 ```text
 .
-├── AGENTS.md                  # Layer 1: Always-on Silicon Corporate Charter (< 1,000 est. tokens)
+├── AGENTS.md                  # Layer 1: Always-on Silicon Corporate Charter (<= 2,000 est. token cap)
 ├── plugin.json                # Native Antigravity plugin manifest
 ├── .agents/skills.json        # Workspace auto-discovery config for skills/
 ├── bin/sogf                   # P1 deterministic zero-dependency Python >= 3.11 CLI
@@ -247,13 +267,35 @@ SOGF operates without daemon processes, network ports, or environment secrets. R
 ```mermaid
 flowchart LR
     Request["Complex Task"] --> Dispatch["sogf-dispatch (bin/sogf dispatch)"]
-    Dispatch -->|"Tier 1: Delta_V <= 0"| Mono["Single Agent + JIT SKILL.md"]
-    Dispatch -->|"Tier 2/3: Delta_V > 0 or High Risk"| Scout["sogf-scout (Read-Only Brief)"]
-    Scout --> Maker["sogf-maker (Scoped allowed_paths)"]
-    Maker --> Gate["sogf-checker + bin/sogf verify-handoff"]
-    Gate -->|"APPROVED"| Audit["bin/sogf audit-log & scorecard"]
-    Gate -->|"REWORK (<= 2) / ANDON"| Dispatch
+    Dispatch -->|"Tier 1: Delta_V <= 0 & blast_radius <= 2"| Mono["Single Agent + JIT SKILL.md (0 subagents)"]
+    Dispatch -->|"Tier 2 (2-5) / Tier 3 (3-9 subagents)"| W1["Wave 1: Parallel Discovery (2-3 Read-Only Scouts [C])"]
+    W1 --> Freeze["Contract Freeze & Disjoint allowed_paths"]
+    Freeze --> W2["Wave 2: Parallel Matrix Makers (core Specialists [R], WIP <= 5/wave)"]
+    W2 --> W3["Wave 3: Independent / Dual-Lens Checkers ([Gate]) + verify-handoff"]
+    W3 -->|"APPROVED"| Audit["post-eval & scorecard (multi_agent_leverage)"]
+    W3 -->|"REWORK (<= 2) / ANDON"| Dispatch
 ```
+
+### Coasean Formula and Tier Thresholds
+
+`./bin/sogf dispatch` computes net multi-agent split value deterministically across four `1`–`5` inputs (`coupling`, `pollution`, `blast_radius`, `parallelism`):
+
+- `B_split = 1.4*(pollution - 1) + 1.8*(parallelism - 1) + 1.3*(blast_radius - 1)`
+- `C_tx = 1.4*(coupling - 1) + 1.6`
+- `Delta_V = B_split - C_tx`
+
+| Tier | Trigger Thresholds | Topology & Subagent Envelope | Governance Contract |
+| --- | --- | --- | --- |
+| **Tier 1 (`monolith-jit`)** | `Delta_V <= 0` and `blast_radius <= 2` | **Vertical Integration (`0` subagents)** | Primary agent loads domain `SKILL.md` Just-In-Time with zero handoff tax |
+| **Tier 2 (`sod-cell`)** | `blast_radius >= 3` or `Delta_V > 0` (when `parallelism < 3` or `coupling > 3`) | **Multi-Role Specialist Cell (`2–5` distinct subagents across waves)** | Enforces `Orchestrator [A] != Maker [R] != Checker [Gate]` across waves |
+| **Tier 3 (`map-reduce-swarm`)** | `Delta_V > 0`, `parallelism >= 3` (`2–3+` disjoint modules or fullstack layers), and `coupling <= 3` | **Multi-Wave Parallel Swarm (`3–9` subagents across waves, `WIP <= 5` concurrent/wave)** | Contract-frozen parallel Matrix Makers with strictly disjoint `allowed_paths` |
+
+### Three-Wave Parallel Fan-Out and Anti-Collapse Governance
+
+1. **Wave 1 (Parallel Discovery)**: Spawn `2–3` concurrent read-only `sogf-scout` or domain `[C]` analysts in one batch turn whenever exploring `>= 4` files or `>= 2` subsystems, returning `<= 80`-line cited Evidence Briefs.
+2. **Wave 2 (Contract-Frozen Parallel Matrix Makers)**: Freeze shared interfaces, partition disjoint `allowed_paths`, and launch `core` domain specialists in a single parallel batch turn—`Orchestrator [A]` coordinates and arbitrates rather than hoarding `[R]` implementation.
+3. **Wave 3 (Independent / Dual-Lens Verification)**: Run an independent read-only Checker in a fresh context, scaling to **`2` concurrent orthogonal Checkers** (`code-reviewer` + `qa-expert` / `sogf-checker`) whenever `blast_radius >= 4`.
+4. **Per-Wave `WIP <= 5` & Anti-Collapse Telemetry**: `WIP <= 5` is a **per-wave concurrency limit** (not a total mission subagent ceiling). `./bin/sogf post-eval` and `./bin/sogf scorecard` track **`multi_agent_leverage`** and flag **`under_delegated`** single-subagent collapse whenever Tier 2/3 orders degenerate into `<= 1` subagent.
 
 See [docs/architecture.md](docs/architecture.md) for the full 5-layer governance stack, Coasean mathematical model, and carbon-to-silicon anti-pattern analysis.
 

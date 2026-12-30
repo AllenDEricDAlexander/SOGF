@@ -2,32 +2,39 @@
 name: sogf-lean-ops
 description: >-
   Enforce Toyota Production System (TPS) and Scientific Management operations
-  for AI agents: Just-In-Time (JIT) context loading, Kanban WIP and write-scope
-  locking, Poka-Yoke two-step preview-confirm error-proofing, and Andon Cord
-  fail-fast escalation. Activate during multi-step implementation, parallel
-  shard execution, destructive or external-facing operations, or repeated error
-  recovery loops.
+  for AI agents: Just-In-Time (JIT) context loading with parallel scouting (>=
+  4 files), Wave-Based Kanban (Per-Wave WIP <= 5), Same-Turn Parallel
+  Invocation, disjoint write-scope locking, Poka-Yoke two-step preview-confirm
+  gates, and Andon Cord fail-fast escalation. Activate during multi-step
+  implementation, multi-wave parallel execution, destructive operations, or
+  repeated error recovery loops.
 ---
 
-# SOGF Lean Production, Poka-Yoke & Andon Operations
+# SOGF Lean Production, Wave Kanban, Poka-Yoke & Andon Operations
 
-This skill translates **Taylor's Scientific Management** and the **Toyota Production System (TPS)** into runtime operating discipline that eliminates token waste (*Muda*), context overload (*Muri*), and uneven parallel collisions (*Mura*).
+This skill translates **Taylor's Scientific Management** and the **Toyota Production System (TPS)** into runtime operating discipline that eliminates token waste (*Muda*), context overload (*Muri*), and serial or colliding multi-agent execution (*Mura*).
 
-## 1. Just-In-Time (JIT) Context Protocol
+## 1. Just-In-Time (JIT) Context & Parallel Scout Offload
 
-Excess unread documentation inside the active context window is **inventory waste** that degrades attention accuracy (*Lost-in-the-Middle*).
+Excess unread documentation or raw grep dumps inside the orchestrator's active context window is **inventory waste** that degrades reasoning accuracy (*Lost-in-the-Middle*).
 
 - **Pull, Never Push**: Start with lightweight indices (`--help`, directory listings, skill descriptions, file headers). Load full reference manuals or source files **only at the step that transforms them**.
-- **Offload Raw Bulk to `sogf-scout`**: When an investigation requires scanning >10 files or verbose logs, delegate to a read-only `sogf-scout` and consume only its structured Evidence Brief (<80 lines with `file:line` pointers).
+- **Offload Multi-File Discovery (`>= 4` Files) to Parallel `sogf-scout` Instances**: Whenever exploration spans **`>= 4` files, `>= 2` subsystems, verbose logs, or multiple competing debugging hypotheses**, do NOT read files serially in the main session. Launch **`2-3` targeted read-only `sogf-scout` (or `[C]` analyst) instances in parallel in one turn** and consume only their compact Evidence Briefs (`<= 80` lines with exact `file:line` pointers).
 - **Script Repeatable Mechanics (`P1` Tooling)**: If an operation is deterministic and invoked more than twice (validation, schema diffing, path checking), invoke `./bin/sogf` or a local script rather than re-deriving logic in LLM prose.
 
-## 2. Kanban WIP Limits & Disjoint Write Ownership
+## 2. Wave-Based Kanban (`Per-Wave WIP <= 5`), Same-Turn Batching & Disjoint Scopes
 
-Unbounded parallel writers cause merge thrashing and silent overwrites.
+Unbounded parallel writers cause merge thrashing, while timid one-by-one delegation causes severe latency waste.
 
-1. **WIP Cap**: Never run more than **5 active subagents** concurrently under one coordinator.
-2. **File Ownership Partitioning**: Before launching parallel `sogf-maker` shards, verify that their `allowed_paths` are strictly disjoint—or isolate each writer in an explicit `branch` / Git worktree workspace.
-3. **Shared Interface Freeze**: Freeze shared data types/contracts in an upstream step **before** fanning out parallel implementation shards.
+1. **Wave-Based Kanban (`Per-Wave WIP <= 5` vs Unlimited Sequential Waves)**:
+   - `WIP <= 5` caps **concurrent active subagents within a single wave**, NOT the cumulative subagents across a mission.
+   - Structure multi-agent missions into clean sequential waves—**Wave 1 Discovery** (`2-3` Scouts) -> **Wave 2 Implementation** (`1-5` Makers; split `6+` shards into Wave 2a + Wave 2b) -> **Wave 3 Verification** (`1-2` Checkers)—routinely deploying `3-9+` specialized subagents without exceeding per-wave span of control.
+2. **Same-Turn Parallel Invocation Rule (Anti-Drip Law)**:
+   - **Never drip independent subagents one-by-one across sequential turns** (*Serial Subagent Dripping*).
+   - Dispatch all independent peers of the active wave **in a single parallel tool-call batch turn** to cut wall-clock latency by `2-4x` and prevent mid-wave contract drift.
+3. **Shared Interface Freeze & Disjoint Write Ownership**:
+   - Freeze shared types, schemas, CLI flags, and API contracts in `[A]` **before** fanning out Wave 2 Makers.
+   - Verify that concurrent Makers own strictly non-overlapping `allowed_paths` (and list sibling globs in `forbidden_paths`), or isolate each writer in a separate Git worktree.
 
 ## 3. Poka-Yoke (Error-Proofing) Two-Step Gates
 

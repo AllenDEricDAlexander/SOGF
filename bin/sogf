@@ -42,6 +42,12 @@ ALLOWED_PLUGIN_FIELDS = {
 }
 
 READ_ONLY_SOD_ROLES = {"sogf-scout", "sogf-checker"}
+ORCHESTRATOR_ROLE_NAMES = {
+    "primary-agent",
+    "primary-orchestrator",
+    "main-architect",
+    "sogf-orchestrator",
+}
 FORBIDDEN_SOD_WRITE_TOOLS = {"write_file", "edit_file"}
 ALWAYS_ON_TOKEN_CAP = 2000
 CHARTER_BYTE_CAP = 24000
@@ -70,6 +76,38 @@ def is_eval_opted_out(text: str) -> bool:
 
 def estimate_tokens(byte_count: int) -> int:
     return math.ceil(byte_count / 4) if byte_count > 0 else 0
+
+
+def logical_work_order_id(raw_id: str) -> str:
+    """Strip trailing `:<digits>` role-step suffix (e.g. `WO-1:1` -> `WO-1`)."""
+    text = (raw_id or "WO-UNKNOWN").strip() or "WO-UNKNOWN"
+    idx = text.rfind(":")
+    if idx > 0 and text[idx + 1 :].isdigit():
+        return text[:idx]
+    return text
+
+
+def min_delegated_subagents_for_tier(tier: str) -> int:
+    if tier == "map-reduce-swarm":
+        return 3
+    if tier == "sod-cell":
+        return 2
+    return 0
+
+
+def dedupe_roles_case_insensitive(raw_roles: list[str]) -> list[str]:
+    """Deduplicate role names case-insensitively while preserving first-seen order."""
+    seen: set[str] = set()
+    unique: list[str] = []
+    for role in raw_roles:
+        cleaned = role.strip()
+        if not cleaned:
+            continue
+        lowered = cleaned.lower()
+        if lowered not in seen:
+            seen.add(lowered)
+            unique.append(cleaned)
+    return unique
 
 
 def parse_frontmatter(markdown_text: str) -> tuple[dict[str, Any] | None, str]:
@@ -321,35 +359,87 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
 
     split_benefit = round(
         1.4 * (args.pollution - 1)
-        + 1.5 * (args.parallelism - 1)
-        + 1.2 * (args.blast_radius - 1),
+        + 1.8 * (args.parallelism - 1)
+        + 1.3 * (args.blast_radius - 1),
         2,
     )
-    transaction_cost = round(1.8 * (args.coupling - 1) + 2.5, 2)
+    transaction_cost = round(1.4 * (args.coupling - 1) + 1.6, 2)
     delta_v = round(split_benefit - transaction_cost, 2)
 
-    if delta_v > 0 and args.parallelism >= 4 and args.coupling <= 3:
+    if delta_v > 0 and args.parallelism >= 3 and args.coupling <= 3:
         tier = "map-reduce-swarm"
-        coordination = "Standardization of Outputs + Sharded Map-Reduce"
+        coordination = (
+            "Wave-Based Parallel Swarm (Parallel Scouts -> Disjoint Core Makers -> Dual/Independent Gate)"
+        )
         roles = ["sogf-orchestrator", "sogf-scout", "sogf-maker", "sogf-checker"]
-        max_wip = min(5, args.parallelism)
+        max_wip = min(5, max(3, args.parallelism))
+        min_subagents = max(
+            3, min(5, args.parallelism) + (2 if args.blast_radius >= 4 else 1)
+        )
         grades = {"orchestrator": "P4", "scout": "P2", "maker": "P3", "checker": "P3"}
+        execution_waves = {
+            "wave_1_discovery": (
+                "2-3 parallel read-only scouts/analysts (sogf-scout / api-designer / ui-designer / business-analyst)"
+                if args.pollution >= 2
+                else "orchestrator fast contract freeze"
+            ),
+            "wave_2_execution": (
+                f"{min(5, args.parallelism)} parallel core domain Makers with strictly disjoint allowed_paths emitted in one batch turn"
+            ),
+            "wave_3_verification": (
+                "2 parallel orthogonal Checkers (sogf-checker/code-reviewer + qa-expert)"
+                if args.blast_radius >= 4
+                else "1 independent read-only Checker (sogf-checker / code-reviewer)"
+            ),
+        }
+        anti_collapse_rule = (
+            "Orchestrator [A] must delegate [R] Maker and [Gate] Checker to separate subagents "
+            "(min_subagents >= 3); single-subagent collapse is a governance anti-pattern."
+        )
     elif args.blast_radius >= 3 or delta_v > 0:
         tier = "sod-cell"
-        coordination = "Segregation of Duties (Maker != Checker) + Standardization of Skills"
+        coordination = "Multi-Role Specialist Cell (Orchestrator != Maker != Checker)"
         roles = ["sogf-orchestrator", "sogf-maker", "sogf-checker"]
-        if args.pollution >= 3:
+        if args.pollution >= 2:
             roles.insert(1, "sogf-scout")
-        max_wip = 3 if args.pollution >= 3 else 2
+        maker_parallel = 2 if (args.parallelism >= 2 and args.coupling <= 3) else 1
+        checker_parallel = 2 if args.blast_radius >= 4 else 1
+        scout_parallel = 2 if args.pollution >= 4 else (1 if args.pollution >= 2 else 0)
+        max_wip = min(5, max(2, scout_parallel, maker_parallel, checker_parallel) + 1)
+        min_subagents = max(
+            2, (1 if scout_parallel > 0 else 0) + maker_parallel + checker_parallel
+        )
         grades = {"orchestrator": "P4", "maker": "P3", "checker": "P3"}
-        if args.pollution >= 3:
+        if args.pollution >= 2:
             grades["scout"] = "P2"
+        execution_waves = {
+            "wave_1_discovery": (
+                f"{scout_parallel} read-only scout/analyst subagent(s) in parallel"
+                if scout_parallel > 0
+                else "targeted index read"
+            ),
+            "wave_2_execution": (
+                f"{maker_parallel} dedicated core specialist Maker subagent(s) (Orchestrator MUST NOT self-implement [R])"
+            ),
+            "wave_3_verification": (
+                f"{checker_parallel} independent read-only Checker subagent(s) in parallel"
+            ),
+        }
+        anti_collapse_rule = (
+            "Orchestrator [A] must delegate [R] Maker and [Gate] Checker to separate subagents "
+            "(min_subagents >= 2); single-subagent collapse is a governance anti-pattern."
+        )
     else:
         tier = "monolith-jit"
         coordination = "Vertical Integration + JIT Standardization of Skills"
         roles = ["primary-agent"]
         max_wip = 1
+        min_subagents = 0
         grades = {"primary-agent": "P3"}
+        execution_waves = {
+            "wave_1_execution": "single-agent in-place execution with JIT SKILL.md",
+        }
+        anti_collapse_rule = "Direct Tier 1 execution"
 
     result: dict[str, Any] = {
         "title": args.title,
@@ -364,6 +454,9 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         "model_grades": grades,
         "span_of_control_cap": 5,
         "recommended_wip": max_wip,
+        "min_subagents": min_subagents,
+        "execution_waves": execution_waves,
+        "anti_collapse_rule": anti_collapse_rule,
     }
 
     if args.emit_work_order:
@@ -374,6 +467,8 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             "work_order_id": wo_id,
             "title": args.title,
             "tier": tier,
+            "min_subagents": min_subagents,
+            "execution_waves": execution_waves,
             "raci": {
                 "accountable": "sogf-orchestrator",
                 "responsible": "sogf-maker-1" if tier != "monolith-jit" else "primary-agent",
@@ -698,6 +793,45 @@ def cmd_scorecard(args: argparse.Namespace) -> int:
         t: round(sum(vals) / len(vals), 1) for t, vals in sorted(tokens_by_tier.items())
     }
 
+    tier_rank = {"monolith-jit": 1, "sod-cell": 2, "map-reduce-swarm": 3}
+    logical_orders: dict[str, dict[str, Any]] = {}
+    for rec in records:
+        wo_key = logical_work_order_id(str(rec.get("work_order_id", "WO-UNKNOWN")))
+        rec_tier = str(rec.get("tier", "monolith-jit"))
+        lo_entry = logical_orders.setdefault(
+            wo_key, {"tier": rec_tier, "roles": []}
+        )
+        if tier_rank.get(rec_tier, 0) > tier_rank.get(lo_entry["tier"], 0):
+            lo_entry["tier"] = rec_tier
+        lo_entry["roles"].extend(str(rec.get("role", "")).split(","))
+
+    multi_agent_wos = 0
+    under_delegated_wos = 0
+    tier2_plus_delegated_counts: list[int] = []
+    for lo_entry in logical_orders.values():
+        lo_tier = lo_entry["tier"]
+        unique_roles = dedupe_roles_case_insensitive(lo_entry["roles"])
+        delegated_roles = [
+            r for r in unique_roles if r.lower() not in ORCHESTRATOR_ROLE_NAMES
+        ]
+        delegated_cnt = len(delegated_roles)
+        min_req = min_delegated_subagents_for_tier(lo_tier)
+        if min_req > 0 or delegated_cnt >= 2:
+            multi_agent_wos += 1
+        if min_req > 0:
+            tier2_plus_delegated_counts.append(delegated_cnt)
+            if delegated_cnt < min_req:
+                under_delegated_wos += 1
+
+    avg_delegated_tier2_plus = (
+        round(
+            sum(tier2_plus_delegated_counts) / len(tier2_plus_delegated_counts),
+            2,
+        )
+        if tier2_plus_delegated_counts
+        else 0.0
+    )
+
     return emit_json(
         {
             "status": "OK",
@@ -717,6 +851,11 @@ def cmd_scorecard(args: argparse.Namespace) -> int:
                 "role_activations": {k: v["runs"] for k, v in sorted(role_stats.items())},
                 "zombie_skills": zombie_skills,
                 "pip_candidates": pip_candidates,
+            },
+            "multi_agent_leverage": {
+                "multi_agent_work_orders": multi_agent_wos,
+                "avg_delegated_roles_tier2_plus": avg_delegated_tier2_plus,
+                "under_delegated_work_orders": under_delegated_wos,
             },
             "risk_compliance": {
                 "scope_violation_blocks": total_scope_violations,
@@ -882,11 +1021,30 @@ def cmd_post_eval(args: argparse.Namespace) -> int:
 
     ledger_path = Path(args.ledger)
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    roles = [r.strip() for r in (args.role or "primary-agent").split(",") if r.strip()] or [
-        "primary-agent"
-    ]
+    raw_roles = [r.strip() for r in (args.role or "primary-agent").split(",") if r.strip()]
     skills = [s.strip() for s in (args.skill or "").split(",") if s.strip()]
     primary_skill = skills[0] if skills else ""
+
+    roles: list[str] = []
+    role_skills: list[str] = []
+    seen_role_lowers: set[str] = set()
+    for raw_idx, raw_role in enumerate(raw_roles):
+        lowered = raw_role.lower()
+        if lowered in seen_role_lowers:
+            continue
+        seen_role_lowers.add(lowered)
+        mapped_skill = (
+            skills[raw_idx]
+            if len(skills) == len(raw_roles)
+            else (skills[len(roles)] if len(roles) < len(skills) else primary_skill)
+        )
+        roles.append(raw_role)
+        role_skills.append(mapped_skill)
+
+    if not roles:
+        roles = ["primary-agent"]
+        role_skills = [primary_skill]
+
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     total_actions = max(args.total_actions, args.waste_actions, 1)
 
@@ -900,7 +1058,7 @@ def cmd_post_eval(args: argparse.Namespace) -> int:
                 else f"{args.work_order_id}:{idx + 1}",
                 "tier": args.tier,
                 "role": role_name,
-                "skill": skills[idx] if idx < len(skills) else primary_skill,
+                "skill": role_skills[idx],
                 "outcome": args.outcome,
                 "rework_rounds": args.rework_rounds,
                 "tokens": args.tokens if idx == 0 else 0,
@@ -921,34 +1079,48 @@ def cmd_post_eval(args: argparse.Namespace) -> int:
     rolling_fpy = round(fpy_hits / total, 3) if total else 1.0
     task_waste_ratio = round(args.waste_actions / total_actions, 3)
     pip_alert = rolling_fpy < 0.70 or task_waste_ratio > 0.25
+    delegated_subagent_roles = [
+        r for r in roles if r.lower() not in ORCHESTRATOR_ROLE_NAMES
+    ]
+    min_required = min_delegated_subagents_for_tier(args.tier)
+    under_delegated = len(delegated_subagent_roles) < min_required
+
     seci_recommended = (
         args.rework_rounds > 0
         or args.outcome == "andon_blocked"
         or args.scope_violations > 0
         or pip_alert
+        or under_delegated
     )
 
-    return emit_json(
-        {
-            "status": "EVALUATED",
-            "evaluated": True,
-            "ledger": str(ledger_path),
-            "work_order_id": args.work_order_id,
-            "tier": args.tier,
-            "roles": roles,
-            "skills": skills,
-            "outcome": args.outcome,
-            "rework_rounds": args.rework_rounds,
-            "task_waste_action_ratio": task_waste_ratio,
-            "rolling_metrics": {
-                "total_ledger_records": total,
-                "rolling_first_pass_yield": rolling_fpy,
-                "pip_alert": pip_alert,
-            },
-            "seci_recommended": seci_recommended,
+    payload: dict[str, Any] = {
+        "status": "EVALUATED",
+        "evaluated": True,
+        "ledger": str(ledger_path),
+        "work_order_id": args.work_order_id,
+        "tier": args.tier,
+        "roles": roles,
+        "skills": skills,
+        "delegated_subagent_count": len(delegated_subagent_roles),
+        "under_delegated": under_delegated,
+        "outcome": args.outcome,
+        "rework_rounds": args.rework_rounds,
+        "task_waste_action_ratio": task_waste_ratio,
+        "rolling_metrics": {
+            "total_ledger_records": total,
+            "rolling_first_pass_yield": rolling_fpy,
+            "pip_alert": pip_alert,
         },
-        exit_code=0,
-    )
+        "seci_recommended": seci_recommended,
+    }
+    if under_delegated:
+        payload["delegation_advisory"] = (
+            f"Under-delegation in {args.tier}: expected >= {min_required} delegated "
+            f"specialist/checker subagent roles, got {len(delegated_subagent_roles)}. "
+            "Avoid collapsing [R] Maker into the orchestrator."
+        )
+
+    return emit_json(payload, exit_code=0)
 
 
 def _workspace_has_uncommitted_changes(cwd: Path) -> bool:

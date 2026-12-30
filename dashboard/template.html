@@ -1264,7 +1264,7 @@
         </span>
         <input type="range" id="rng-coupling" min="1" max="5" step="1" value="2" />
         <div class="slider-ticks mono" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
-        <span class="slider-hint">越高代表共享上下文推理越紧密（惩罚交接税 1.8×）</span>
+        <span class="slider-hint">越高代表共享上下文推理越紧密（惩罚交接税 1.4×，基数 1.6）</span>
       </label>
 
       <label class="slider-field">
@@ -1274,7 +1274,7 @@
         </span>
         <input type="range" id="rng-pollution" min="1" max="5" step="1" value="4" />
         <div class="slider-ticks mono" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
-        <span class="slider-hint">代码考古、大体量日志或跨文档检索噪音（权重 1.4×）</span>
+        <span class="slider-hint">代码考古、大体量日志或跨文档检索噪音（权重 1.4×，&ge; 2 编入并行 Scout）</span>
       </label>
 
       <label class="slider-field">
@@ -1284,7 +1284,7 @@
         </span>
         <input type="range" id="rng-blast" min="1" max="5" step="1" value="4" />
         <div class="slider-ticks mono" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
-        <span class="slider-hint">&ge; 3 强制开启二道防线 Maker &ne; Checker 独立冷核验</span>
+        <span class="slider-hint">&ge; 3 强制开启二道防线 Maker &ne; Checker 独立冷核验（权重 1.3×，&ge; 4 双检并行）</span>
       </label>
 
       <label class="slider-field">
@@ -1294,7 +1294,7 @@
         </span>
         <input type="range" id="rng-parallel" min="1" max="5" step="1" value="2" />
         <div class="slider-ticks mono" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
-        <span class="slider-hint">&ge; 4 且耦合 &le; 3 时升级为分片特种部队 (WIP &le; 5)</span>
+        <span class="slider-hint">&ge; 3 且耦合 &le; 3（ΔV &gt; 0）升级为多波次并行集群（权重 1.8×，WIP &le; 5）</span>
       </label>
     </div>
 
@@ -1305,11 +1305,11 @@
       </div>
       <div class="budget-label-line">
         <span>净拆分价值 <code class="mono">ΔV = B_split - C_tx</code></span>
-        <strong id="sim-delta" class="mono">+4.50</strong>
+        <strong id="sim-delta" class="mono">+6.90</strong>
       </div>
       <div class="budget-label-line" style="font-size:12.5px;color:var(--ink-muted)">
-        <span id="sim-formula-detail">收益 8.80 − 交易成本 4.30</span>
-        <span id="sim-wip" class="mono">推荐并发 WIP: 3</span>
+        <span id="sim-formula-detail">拆分收益 9.90 − 交接税 3.00</span>
+        <span id="sim-wip" class="mono">推荐并发 WIP: 3 · 最少子代理: 5</span>
       </div>
       <div id="sim-roles" class="roles-cell" style="padding-top:4px"></div>
     </div>
@@ -1927,23 +1927,39 @@
         document.getElementById('val-blast').textContent = `${b} / 5`;
         document.getElementById('val-parallel').textContent = `${s} / 5`;
 
-        const splitBenefit = Number((1.4 * (p - 1) + 1.5 * (s - 1) + 1.2 * (b - 1)).toFixed(2));
-        const txCost = Number((1.8 * (c - 1) + 2.5).toFixed(2));
+        const splitBenefit = Number((1.4 * (p - 1) + 1.8 * (s - 1) + 1.3 * (b - 1)).toFixed(2));
+        const txCost = Number((1.4 * (c - 1) + 1.6).toFixed(2));
         const deltaV = Number((splitBenefit - txCost).toFixed(2));
 
         let tier = 'monolith-jit';
         let roles = ['primary-agent [A/R]'];
         let wip = 1;
-        if (deltaV > 0 && s >= 4 && c <= 3) {
+        let minSubagents = 0;
+        if (deltaV > 0 && s >= 3 && c <= 3) {
           tier = 'map-reduce-swarm';
-          roles = ['sogf-orchestrator [A]', 'sogf-scout [C]', 'core specialist [R × shards]', 'sogf-checker [Gate]'];
-          wip = Math.min(5, s);
+          const makerShards = Math.min(5, s);
+          const checkerShards = b >= 4 ? 2 : 1;
+          roles = [
+            'sogf-orchestrator [A]',
+            p >= 2 ? 'sogf-scout [C × 2-3]' : 'sogf-scout [C]',
+            `core specialist [R × ${makerShards}]`,
+            checkerShards > 1 ? `sogf-checker [Gate × ${checkerShards}]` : 'sogf-checker [Gate]'
+          ];
+          wip = Math.min(5, Math.max(3, s));
+          minSubagents = Math.max(3, makerShards + checkerShards);
         } else if (b >= 3 || deltaV > 0) {
           tier = 'sod-cell';
-          roles = p >= 3
-            ? ['sogf-orchestrator [A]', 'sogf-scout [C]', 'core specialist [R]', 'sogf-checker [Gate]']
-            : ['sogf-orchestrator [A]', 'core specialist [R]', 'sogf-checker [Gate]'];
-          wip = p >= 3 ? 3 : 2;
+          const makerParallel = s >= 2 && c <= 3 ? 2 : 1;
+          const checkerParallel = b >= 4 ? 2 : 1;
+          const scoutParallel = p >= 4 ? 2 : (p >= 2 ? 1 : 0);
+          roles = ['sogf-orchestrator [A]'];
+          if (p >= 2) {
+            roles.push(scoutParallel > 1 ? `sogf-scout [C × ${scoutParallel}]` : 'sogf-scout [C]');
+          }
+          roles.push(makerParallel > 1 ? `core specialist [R × ${makerParallel}]` : 'core specialist [R]');
+          roles.push(checkerParallel > 1 ? `sogf-checker [Gate × ${checkerParallel}]` : 'sogf-checker [Gate]');
+          wip = Math.min(5, Math.max(2, scoutParallel, makerParallel, checkerParallel) + 1);
+          minSubagents = Math.max(2, (scoutParallel > 0 ? 1 : 0) + makerParallel + checkerParallel);
         }
 
         const badge = document.getElementById('sim-tier-badge');
@@ -1956,7 +1972,8 @@
 
         document.getElementById('sim-formula-detail').textContent =
           `拆分收益 ${splitBenefit.toFixed(2)} − 交接税 ${txCost.toFixed(2)}`;
-        document.getElementById('sim-wip').textContent = `推荐并发 WIP: ${wip}`;
+        document.getElementById('sim-wip').textContent =
+          minSubagents > 0 ? `推荐并发 WIP: ${wip} · 最少子代理: ${minSubagents}` : `推荐并发 WIP: ${wip}`;
         document.getElementById('sim-roles').innerHTML = roles
           .map((r) => `<span class="role-chip">${escapeHtml(r)}</span>`)
           .join('');
