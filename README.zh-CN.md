@@ -199,10 +199,11 @@ SOGF 无需后台常驻进程、网络端口或密钥环境变量。核心参数
 # 核算常驻宪章开销与技能渐进式披露率
 ./bin/sogf context-budget --root .
 
-# 记录默认开启的多波次角色事后评估（自动核算 multi_agent_leverage 与 under_delegated 退化标记）
+# 记录默认开启的多波次角色事后评估（自动核算 multi_agent_leverage、layers_used 与 under_delegated 退化标记）
 ./bin/sogf post-eval \
   --work-order-id WO-001 \
   --tier sod-cell \
+  --layers-used 2 \
   --role "sogf-scout,backend-developer,code-reviewer,qa-expert" \
   --skill "sogf-dispatch,sogf-lean-ops,sogf-internal-control" \
   --outcome approved_first_pass \
@@ -240,7 +241,7 @@ SOGF 无需后台常驻进程、网络端口或密钥环境变量。核心参数
 
 | 角色名称 | RACI 定位 | 职级 | 写操作权限 | 岗位职责边界 |
 | --- | --- | --- | --- | --- |
-| `sogf-orchestrator` | `Accountable (A)` | `P4` | 仅工单与编排产物 | 科斯路由裁决、签发工单、WIP 并发管控、安灯冲突仲裁与最终交付签字 |
+| `sogf-orchestrator` | `Accountable (A)` | `P4` | 仅工单与集成产物 | L1 顶层总控（或超复杂任务按需启用的 L2 子域编排官，硬性 `<= 3` 层上限）：科斯路由裁决、波次派单、WIP 管控、安灯仲裁与交付签字 |
 | `sogf-scout` | `Consulted (C)` | `P2/P3` | **严格只读** | 吸收海量代码/文档检索噪声，返回 `<= 80` 行带精确 `file:line` 引用的情报简报 |
 | `sogf-maker` | `Responsible (R)` | `P3` | **受限（`allowed_paths`）** | 按领域 SOP 执行单一工单，完成一道防线自测并提交结构化交接清单 |
 | `sogf-checker` | `Verifier (Gate)` | `P3/P4` | **只读 + 测试运行** | 独立上下文冷审校（无源码编辑工具），复现 DoD 测试并签发 `APPROVED` / `REWORK` / `ANDON` |
@@ -296,6 +297,12 @@ flowchart LR
 2. **Wave 2（契约冻结与矩阵专员并行交付）**：先冻结共享接口契约并切分互不相交的 `allowed_paths`，再于单批次并发启动匹配的 `core` 领域专员——`Orchestrator [A]` 专注架构统筹与仲裁，**绝不独占包揽 `[R]` 编码实现**。
 3. **Wave 3（独立 / 双视角正交核验）**：启动独立上下文的只读 Checker 执行冷核验；当 `blast_radius >= 4` 时，并发派出 **`2` 名正交核验官**（如 `code-reviewer` 审查架构/安全不变量 + `qa-expert` / `sogf-checker` 复现业务 DoD 与边界测试）。
 4. **单波次 `WIP <= 5` 语义与防退化遥测**：`WIP <= 5` 是**单波次并发上限**（而非整项任务的累计子智能体上限）。`./bin/sogf post-eval` 与 `./bin/sogf scorecard` 持续追踪 **`multi_agent_leverage`**，一旦 Tier 2/3 任务退化为单子智能体串行包办，即自动标记 **`under_delegated`** 告警。
+
+### 受控三层架构上限、原生步骤折叠工作记录与防折叠 Stop-Hook 事后评估
+
+1. **奥卡姆剃刀与硬性三层上限（`主会话 L1 -> 子域编排官 L2 -> 叶子侦察/执行/核验专员 L3`）**：常规 Tier 1（`1` 层：`L1`）与 Tier 2/3（`2` 层：`L1 主会话 -> L2 专员`）默认保持扁平（`<= 2` 层）——**非必要绝不开启第三层**。仅在跨多个半自治子系统/多仓库或 `>= 6` 个跨域分片的超复杂任务中（`./bin/sogf dispatch ... --federated`），`L1` 才按需委派 `L2` 子域 `sogf-orchestrator`，并在严格子集 `allowed_paths` 约束下调度 `L3` 叶子 `Scout / Maker / Checker`（由 `./bin/sogf verify-handoff --parent-work-order` 确定性校验）；**第四层及以上递归被严格禁止**（`L2` 严禁调用 `sogf-orchestrator` 或 `self`，且 `L3` 叶子角色无任何子智能体派生工具）。
+2. **宿主原生步骤栏折叠（`Worked for Xm › ⊙ N/N steps`）与子 Agent 工作结果汇报**：在 IDE 对话宿主（如 Antigravity）中，波次推进说明、**各委派子 Agent 的具体工作结果汇报**（`Wave -> 角色/类型`、会话链接 `[Role](conversation://<id>)`、负责分片及侦察结论/修改文件与单测结果/Checker 裁决）以及 **`SOGF 事后评估` 摘要**，统一随可见工具调用（`update_steps` + `invoke_subagent` / 末尾 `run_command("sogf post-eval ...")`）同回合输出，从而被宿主原生收纳进顶部的 **`Worked for Xm › ⊙ N/N steps`** 折叠栏（默认折叠为单行，点开即可逐条检视所有子 Agent 产出），而最终 `tools=[]` 主回复保持纯粹干净——**严禁使用 HTML `<details>`/`<summary>`（「点击展开」）标签或发送未折叠的裸文本中间状态气泡**。
+3. **精确到轮次的回复前 `post-eval` 与防 UI 折叠 `stop-hook`**：在发生代码或配置变更的轮次中，智能体必须在输出最终用户回复**之前**将 `./bin/sogf post-eval`（含 `--layers-used 1..3`）作为最后一次可见工具调用执行；纯只读问答且当前轮次零变更时静默跳过。若变更轮次遗漏评估，`./bin/sogf stop-hook` 将按当前轮次精准拦截，要求在调用 `sogf post-eval` 的工具步内写入子 Agent 工作记录与评估摘要，并在最终回复中**完整重发全部用户可见正文**，防止前置正文被折叠隐藏。
 
 完整的五层治理架构、科斯交易成本数学模型与碳基/硅基反模式对比请参阅 [docs/architecture.md](docs/architecture.md)。
 

@@ -22,7 +22,7 @@ Excess unread documentation or raw grep dumps inside the orchestrator's active c
 - **Offload Multi-File Discovery (`>= 4` Files) to Parallel `sogf-scout` Instances**: Whenever exploration spans **`>= 4` files, `>= 2` subsystems, verbose logs, or multiple competing debugging hypotheses**, do NOT read files serially in the main session. Launch **`2-3` targeted read-only `sogf-scout` (or `[C]` analyst) instances in parallel in one turn** and consume only their compact Evidence Briefs (`<= 80` lines with exact `file:line` pointers).
 - **Script Repeatable Mechanics (`P1` Tooling)**: If an operation is deterministic and invoked more than twice (validation, schema diffing, path checking), invoke `./bin/sogf` or a local script rather than re-deriving logic in LLM prose.
 
-## 2. Wave-Based Kanban (`Per-Wave WIP <= 5`), Same-Turn Batching & Disjoint Scopes
+## 2. Wave-Based Kanban (`Per-Wave WIP <= 5`), Same-Turn Batching, Disjoint Scopes & Silent Async Waits
 
 Unbounded parallel writers cause merge thrashing, while timid one-by-one delegation causes severe latency waste.
 
@@ -32,9 +32,13 @@ Unbounded parallel writers cause merge thrashing, while timid one-by-one delegat
 2. **Same-Turn Parallel Invocation Rule (Anti-Drip Law)**:
    - **Never drip independent subagents one-by-one across sequential turns** (*Serial Subagent Dripping*).
    - Dispatch all independent peers of the active wave **in a single parallel tool-call batch turn** to cut wall-clock latency by `2-4x` and prevent mid-wave contract drift.
-3. **Shared Interface Freeze & Disjoint Write Ownership**:
+3. **Shared Interface Freeze, Disjoint Write Ownership & 3-Layer Subset Scope**:
    - Freeze shared types, schemas, CLI flags, and API contracts in `[A]` **before** fanning out Wave 2 Makers.
    - Verify that concurrent Makers own strictly non-overlapping `allowed_paths` (and list sibling globs in `forbidden_paths`), or isolate each writer in a separate Git worktree.
+   - **Occam's Razor (`Default <= 2 Layers`) & Parent-Child Scope Subset**: Keep ordinary Tier 2/3 missions flat (`L1 Main -> L2 Specialists`). Only when `--federated` opens Layer 3 (`L1 Main -> L2 Sub-Orchestrator -> L3 Leaf Specialists`), every L3 Maker's `allowed_paths` MUST be a strict subset of its L2 parent Work Order's `allowed_paths` (and inherit all parent `forbidden_paths`), enforced deterministically via `--parent-work-order`. Layer 4+ recursion is strictly forbidden.
+4. **Native IDE Step-Accordion Folding (Zero `<details>` & Zero Uncollapsed Progress Spam)**:
+   - In IDE/chat hosts (such as Antigravity), prose emitted **in the same turn alongside a visible tool call** (`read_file`, `edit_file`, `write_file`, `run_command`, `invoke_subagent` paired with `update_steps`) folds inside the host's native **`Worked for Xm › ⊙ N/N steps`** bar, whereas standalone tool-less text responses (`tools=[]`) render outside in the main chat stream and break `Worked for` into multiple fragments.
+   - Emit wave transitions, per-subagent work outcome reports, and the closing `SOGF Post-Task Evaluation` summary **alongside visible tool calls** (ending with `run_command("sogf post-eval ...")`; prefer `run_workflow` in Antigravity when multi-wave fan-out can run inside a single collapsed workflow step), avoid mid-wave `manage_subagents` polling, and **NEVER** emit HTML `<details>`/`<summary>` (`点击展开`) toggles or uncollapsed `tools=[]` status paragraphs.
 
 ## 3. Poka-Yoke (Error-Proofing) Two-Step Gates
 
@@ -44,11 +48,17 @@ Never rely on prompt reminders ("please be careful") when an architectural inter
   1. Run the dry-run / preview plan first (e.g., `./bin/sogf install --target <dir>` runs in preview mode by default).
   2. Inspect conflicts, affected paths, and rollback coverage.
   3. Execute mutation only with explicit confirmation (`--confirm`) and record rollback metadata.
-- **Automated Handoff Gate**: Validate Maker deliverables structurally before handing them to human review:
+- **Automated Handoff & Parent-Scope Gate**: Validate Maker deliverables structurally (and enforce strict parent-child scope containment on federated Layer-3 child Work Orders via `--parent-work-order`) before handing them to human review:
   ```sh
   ./bin/sogf verify-handoff \
     --work-order .sogf/work-orders/WO-001.json \
     --handoff .sogf/handoffs/WO-001-handoff.json
+
+  # When verifying a Layer-3 child handoff against its Layer-2 Sub-Orchestrator Work Order:
+  ./bin/sogf verify-handoff \
+    --work-order .sogf/work-orders/WO-001-L3.json \
+    --parent-work-order .sogf/work-orders/WO-001-L2.json \
+    --handoff .sogf/handoffs/WO-001-L3-handoff.json
   ```
 
 ## 4. Jidoka & Andon Cord (Fail-Fast Line Stop)

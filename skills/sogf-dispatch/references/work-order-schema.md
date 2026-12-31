@@ -11,6 +11,11 @@ Compatible with `./bin/sogf verify-handoff`:
   "work_order_id": "WO-001",
   "title": "Short imperative deliverable title",
   "tier": "sod-cell",
+  "hierarchy": {
+    "layer": 1,
+    "max_layers": 2,
+    "parent_work_order_id": null
+  },
   "raci": {
     "accountable": "sogf-orchestrator",
     "responsible": "backend-developer-1",
@@ -68,6 +73,11 @@ When `parallelism >= 2` (parallel `sod-cell` pair) or `parallelism >= 3` (Tier 3
   "work_order_id": "WO-002",
   "title": "Fullstack Invoice Export & Audit Documentation",
   "tier": "map-reduce-swarm",
+  "hierarchy": {
+    "layer": 1,
+    "max_layers": 2,
+    "parent_work_order_id": null
+  },
   "min_subagents": 5,
   "execution_waves": {
     "wave_1_discovery": "Dispatch sogf-scout-backend + sogf-scout-ui concurrently in 1 turn",
@@ -118,9 +128,52 @@ When `parallelism >= 2` (parallel `sod-cell` pair) or `parallelism >= 3` (Tier 3
 }
 ```
 
+## 3. Opt-In 3-Layer Federated Work Order Plan (`--federated` / `--parent-work-order`)
+
+**Occam's Razor ("Default `<= 2` Layers; Open Layer 3 Only When Strictly Necessary")**: Standard Tier 1 (`1` layer: `L1`) and Tier 2/3 (`2` layers: `L1 Main -> L2 Specialists`) set `"max_layers": 2`. Open Layer 3 (`"max_layers": 3`) **only** on ultra-complex missions spanning semi-autonomous subsystems/repositories or `>= 6` cross-domain shards (`sogf dispatch --federated`), where `L1` delegates bounded domain Work Orders (`"layer": 2`) to `sogf-orchestrator` instances that spawn Layer-3 leaf `Scout / Maker / Checker` Work Orders (`"layer": 3`, `--parent-work-order`):
+
+```json
+{
+  "work_order_id": "WO-300-DOM1-S1",
+  "title": "Billing Ledger Domain — API Shard 1",
+  "tier": "sod-cell",
+  "hierarchy": {
+    "layer": 3,
+    "max_layers": 3,
+    "parent_work_order_id": "WO-300-DOM1"
+  },
+  "raci": {
+    "accountable": "sogf-orchestrator-billing",
+    "responsible": "backend-developer-1",
+    "consulted": ["sogf-scout-billing-1"],
+    "verifier": "code-reviewer-1"
+  },
+  "scope": {
+    "allowed_paths": [
+      "services/billing/api/**"
+    ],
+    "forbidden_paths": [
+      "services/billing/ui/**",
+      "services/ledger/**",
+      "tests/acceptance/**",
+      ".env*"
+    ]
+  },
+  "dod": [
+    "pytest services/billing/tests exits with code 0",
+    "sogf verify-handoff --work-order .sogf/work-orders/WO-300-DOM1-S1.json --parent-work-order .sogf/work-orders/WO-300-DOM1.json --handoff .sogf/handoffs/WO-300-DOM1-S1-handoff.json exits with code 0"
+  ],
+  "budget": {
+    "model_grade": "P3",
+    "max_rework_rounds": 2
+  }
+}
+```
+
 ## Mandatory Contract Rules
 
 1. **Strictly Disjoint Parallel Shards**: Whenever `2-5` Maker specialists run concurrently in Wave 2, the pairwise intersection of their `allowed_paths` MUST be empty (and each shard lists sibling shard globs in `forbidden_paths`), or each writer must run in an isolated Git worktree.
 2. **Anti-Collapse (`Orchestrator [A] != Maker [R]`)**: In Tier 2 (`min_subagents >= 2`) and Tier 3 (`min_subagents >= 3`), `sogf-orchestrator` freezes `frozen_contract` and integrates approved shards—never collapsing `[R]` coding into `[A]`.
 3. **Same-Turn Wave Fan-Out**: All independent peers within `execution_waves.wave_1_discovery`, `wave_2_execution`, or `wave_3_verification` must be invoked in one parallel tool-call batch turn rather than dripped sequentially.
 4. **Immutable Acceptance Yardstick**: List acceptance test suites under `forbidden_paths` for every Maker shard so no Maker can weaken the yardstick measuring its own work.
+5. **Hard 3-Layer Ceiling & Strict Parent-Child `allowed_paths` Subset**: `hierarchy.layer` is bounded strictly to `1..3` (`hierarchy.max_layers` in `{2, 3}`, defaulting to `2`). Any Layer-2 `sogf-orchestrator` is strictly forbidden from invoking `sogf-orchestrator` or `self` (`Layer 4+` is impossible), and every Layer-3 child Work Order's `allowed_paths` MUST be a strict subset of its Layer-2 parent's `allowed_paths` (verified deterministically via `./bin/sogf verify-handoff --parent-work-order`).

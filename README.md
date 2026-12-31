@@ -199,10 +199,11 @@ SOGF operates without daemon processes, network ports, or environment secrets. R
 # Measure always-on charter overhead and skill progressive disclosure ratio
 ./bin/sogf context-budget --root .
 
-# Record default-on post-task evaluation across multi-wave roles (tracks multi_agent_leverage & under_delegated)
+# Record default-on post-task evaluation across multi-wave roles (tracks multi_agent_leverage, layers_used & under_delegated)
 ./bin/sogf post-eval \
   --work-order-id WO-001 \
   --tier sod-cell \
+  --layers-used 2 \
   --role "sogf-scout,backend-developer,code-reviewer,qa-expert" \
   --skill "sogf-dispatch,sogf-lean-ops,sogf-internal-control" \
   --outcome approved_first_pass \
@@ -240,7 +241,7 @@ SOGF operates without daemon processes, network ports, or environment secrets. R
 
 | Agent Name | RACI | Grade | Write Privileges | Role Mandate |
 | --- | --- | --- | --- | --- |
-| `sogf-orchestrator` | `Accountable (A)` | `P4` | Work Orders only | Coasean triage, RACI delegation, Kanban WIP control, Andon arbitration, final sign-off |
+| `sogf-orchestrator` | `Accountable (A)` | `P4` | Work Orders & integration | L1 Apex (or opt-in L2 Domain Sub-Orchestrator, `<= 3` layers hard cap): Coasean triage, RACI wave delegation, Andon arbitration, sign-off |
 | `sogf-scout` | `Consulted (C)` | `P2/P3` | **Read-Only** | Absorbs noisy codebase/web exploration and returns `<= 80`-line cited Evidence Briefs |
 | `sogf-maker` | `Responsible (R)` | `P3` | **Scoped (`allowed_paths`)** | Executes one Work Order per domain SOPs, runs 1st-line DoD tests, emits Handoff Manifest |
 | `sogf-checker` | `Verifier (Gate)` | `P3/P4` | **Read + Test Execution** | Cold 2nd-line verification without source-edit tools; emits `APPROVED` / `REWORK` / `ANDON` |
@@ -296,6 +297,12 @@ flowchart LR
 2. **Wave 2 (Contract-Frozen Parallel Matrix Makers)**: Freeze shared interfaces, partition disjoint `allowed_paths`, and launch `core` domain specialists in a single parallel batch turn—`Orchestrator [A]` coordinates and arbitrates rather than hoarding `[R]` implementation.
 3. **Wave 3 (Independent / Dual-Lens Verification)**: Run an independent read-only Checker in a fresh context, scaling to **`2` concurrent orthogonal Checkers** (`code-reviewer` + `qa-expert` / `sogf-checker`) whenever `blast_radius >= 4`.
 4. **Per-Wave `WIP <= 5` & Anti-Collapse Telemetry**: `WIP <= 5` is a **per-wave concurrency limit** (not a total mission subagent ceiling). `./bin/sogf post-eval` and `./bin/sogf scorecard` track **`multi_agent_leverage`** and flag **`under_delegated`** single-subagent collapse whenever Tier 2/3 orders degenerate into `<= 1` subagent.
+
+### Controlled 3-Layer Hierarchy, Native Step-Folded Work Record, and Non-Collapsing Stop-Hook Evaluation
+
+1. **Occam's Razor & Hard 3-Layer Ceiling (`Main L1 -> Domain Sub-Orchestrator L2 -> Leaf Scout/Maker/Checker L3`)**: Standard Tier 1 (`1` layer: `L1`) and Tier 2/3 (`2` layers: `L1 Main -> L2 Specialists`) remain flat (`<= 2` layers) by default—Layer 3 is opened **only when strictly necessary** on ultra-complex multi-subsystem/multi-repo or `>= 6`-shard missions (`./bin/sogf dispatch ... --federated`). Layer-2 `sogf-orchestrator` instances delegate strictly subsetted `allowed_paths` verified via `./bin/sogf verify-handoff --parent-work-order`, and **Layer 4+ recursion is strictly forbidden** (Layer-2 never invokes `sogf-orchestrator` or `self`, and Layer-3 leaf roles carry zero subagent-spawning tools).
+2. **Native IDE Step-Accordion Folding (`Worked for Xm › ⊙ N/N steps`) & Per-Subagent Work Outcomes**: In IDE/chat hosts (such as Antigravity), wave transitions, **per-subagent work outcome reports** (`Wave -> Role/Type` with `[Role](conversation://<id>)` link, assigned shard, and concrete findings, modified files + test counts, or Checker `APPROVED`/`REWORK` verdict), and the **`SOGF Post-Task Evaluation` summary** are emitted **alongside visible tool calls** (`update_steps` + `invoke_subagent` / final `run_command("sogf post-eval ...")`) so the host folds the entire work record inside a clean native **`Worked for Xm › ⊙ N/N steps`** bar while keeping the final `tools=[]` user reply completely uncluttered—never using HTML `<details>`/`<summary>` toggles or uncollapsed intermediate status bubbles.
+3. **Turn-Accurate Pre-Reply `post-eval` & Non-Collapsing `stop-hook`**: On mutation turns, agents run `./bin/sogf post-eval` (recording `--layers-used 1..3`) as the final visible tool call **before** emitting the closing user reply, while pure read-only Q&A turns with zero current-turn mutations skip silently. If evaluation is ever missed on a mutation turn, `./bin/sogf stop-hook` enforces turn-accurate evaluation and instructs the agent to attach the subagent work record & evaluation to the `sogf post-eval` tool step and re-emit the **complete user-facing reply in full** in the final message—preventing IDE chat UIs from hiding the main answer inside collapsed steps.
 
 See [docs/architecture.md](docs/architecture.md) for the full 5-layer governance stack, Coasean mathematical model, and carbon-to-silicon anti-pattern analysis.
 

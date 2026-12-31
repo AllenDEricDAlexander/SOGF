@@ -18,6 +18,7 @@ import json
 import math
 import os
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import sys
@@ -42,13 +43,38 @@ ALLOWED_PLUGIN_FIELDS = {
 }
 
 READ_ONLY_SOD_ROLES = {"sogf-scout", "sogf-checker"}
-ORCHESTRATOR_ROLE_NAMES = {
+ROOT_ONLY_ORCHESTRATOR_NAMES = {
     "primary-agent",
     "primary-orchestrator",
     "main-architect",
-    "sogf-orchestrator",
 }
+ORCHESTRATOR_ROLE_NAMES = ROOT_ONLY_ORCHESTRATOR_NAMES | {"sogf-orchestrator"}
 FORBIDDEN_SOD_WRITE_TOOLS = {"write_file", "edit_file"}
+MAX_AGENT_LAYERS = 3
+SUBAGENT_SPAWN_TOOLS = {"invoke_subagent", "define_subagent", "manage_subagents"}
+COORDINATOR_SUBAGENT_ROLES = {"sogf-orchestrator"}
+READ_ONLY_SUBAGENT_TYPES = {
+    "sogf-scout",
+    "research",
+    "sogf-checker",
+    "code-reviewer",
+    "qa-expert",
+    "business-analyst",
+    "product-manager",
+    "ea-governance-reviewer",
+    "multi-agent-coordinator",
+}
+READ_ONLY_SUBAGENT_TYPES_LOWER = {s.lower() for s in READ_ONLY_SUBAGENT_TYPES}
+MUTATING_TOOLS = {
+    "write_file",
+    "edit_file",
+    "multi_edit",
+    "Write",
+    "Edit",
+    "MultiEdit",
+    "NotebookEdit",
+    "run_workflow",
+}
 ALWAYS_ON_TOKEN_CAP = 2000
 CHARTER_BYTE_CAP = 24000
 
@@ -110,6 +136,41 @@ def dedupe_roles_case_insensitive(raw_roles: list[str]) -> list[str]:
     return unique
 
 
+def _is_sub_orchestrator_alias(role: str) -> bool:
+    lowered = role.strip().lower()
+    return lowered in {"sub-orchestrator", "domain-orchestrator"} or lowered.startswith(
+        ("sub-orchestrator-", "domain-orchestrator-")
+    )
+
+
+def infer_layers_and_delegated_roles(
+    roles: list[str], explicit_layers_used: int = 0
+) -> tuple[int, list[str]]:
+    """Infer hierarchy depth (1..3) and delegated subagent roles consistently."""
+    non_orch_roles = [r for r in roles if r.lower() not in ORCHESTRATOR_ROLE_NAMES]
+    has_sub_orch_alias = any(_is_sub_orchestrator_alias(r) for r in roles)
+
+    if explicit_layers_used > 0:
+        layers_used = explicit_layers_used
+    elif not non_orch_roles:
+        layers_used = 1
+    elif has_sub_orch_alias:
+        layers_used = 3
+    else:
+        layers_used = 2
+
+    leaf_roles = [r for r in non_orch_roles if not _is_sub_orchestrator_alias(r)]
+    if layers_used == 3 and leaf_roles and not has_sub_orch_alias:
+        # `sogf-orchestrator` was delegated at Layer 2 alongside Layer-3 leaf specialists
+        delegated_roles = [
+            r for r in roles if r.lower() not in ROOT_ONLY_ORCHESTRATOR_NAMES
+        ]
+    else:
+        delegated_roles = non_orch_roles
+
+    return layers_used, delegated_roles
+
+
 def parse_frontmatter(markdown_text: str) -> tuple[dict[str, Any] | None, str]:
     """Parse minimal YAML frontmatter without external PyYAML dependency."""
     if not markdown_text.startswith("---\n"):
@@ -165,9 +226,90 @@ def parse_frontmatter(markdown_text: str) -> tuple[dict[str, Any] | None, str]:
     return data, body
 
 
+WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def normalize_rel_posix_path(raw: str) -> str | None:
+    """Canonicalize a workspace-relative POSIX path; return None on absolute, backslash, or `..` escape."""
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if (
+        not s
+        or "\\" in s
+        or "\x00" in s
+        or s.startswith("/")
+        or WINDOWS_DRIVE_RE.match(s) is not None
+    ):
+        return None
+    s = re.sub(r"/+", "/", s)
+    while s.startswith("./"):
+        s = s[2:]
+    if not s:
+        return None
+    norm = posixpath.normpath(s)
+    if (
+        not norm
+        or norm in {".", ".."}
+        or norm.startswith("/")
+        or norm.startswith("../")
+        or "/../" in f"/{norm}/"
+    ):
+        return None
+    return norm
+
+
+def normalize_rel_glob(
+    raw_pat: str, expand_trailing_slash: bool = False
+) -> str | None:
+    """Canonicalize a workspace-relative glob while preserving leading dots and rejecting root escapes."""
+    if not isinstance(raw_pat, str):
+        return None
+    s = raw_pat.strip()
+    if (
+        not s
+        or "\\" in s
+        or "\x00" in s
+        or s.startswith("/")
+        or WINDOWS_DRIVE_RE.match(s) is not None
+    ):
+        return None
+    had_trailing_slash = s.endswith("/")
+    s = re.sub(r"/+", "/", s)
+    while s.startswith("./"):
+        s = s[2:]
+    if not s:
+        return None
+    if ".." in s.split("/"):
+        zero_star_s = re.sub(r"(?:^|/)\*\*(?=/|$)", "", s)
+        while zero_star_s.startswith("/"):
+            zero_star_s = zero_star_s[1:]
+        zero_norm = posixpath.normpath(zero_star_s or ".")
+        if (
+            zero_norm == ".."
+            or zero_norm.startswith("../")
+            or "/../" in f"/{zero_norm}/"
+        ):
+            return None
+    norm = posixpath.normpath(s)
+    if (
+        not norm
+        or norm in {".", ".."}
+        or norm.startswith("/")
+        or norm.startswith("../")
+        or "/../" in f"/{norm}/"
+    ):
+        return None
+    if expand_trailing_slash and had_trailing_slash and not norm.endswith("**"):
+        norm = f"{norm}/**"
+    return norm
+
+
 def glob_to_regex(pattern: str) -> re.Pattern[str]:
     """Convert workspace-relative glob (with `**` support) into a regex."""
-    norm = pattern.strip().lstrip("./")
+    norm = normalize_rel_glob(pattern, expand_trailing_slash=True)
+    if norm is None:
+        return re.compile(r"^\b\B$")
     parts: list[str] = ["^"]
     i = 0
     n = len(norm)
@@ -193,8 +335,115 @@ def glob_to_regex(pattern: str) -> re.Pattern[str]:
 
 
 def matches_any_glob(rel_path: str, patterns: list[str]) -> bool:
-    clean = rel_path.strip().lstrip("./")
+    clean = normalize_rel_posix_path(rel_path)
+    if clean is None:
+        return False
     return any(glob_to_regex(pat).match(clean) is not None for pat in patterns)
+
+
+def _normalize_parent_glob(pat: str) -> str | None:
+    return normalize_rel_glob(pat, expand_trailing_slash=True)
+
+
+def _glob_probes(pat: str) -> tuple[str, str]:
+    """Build deep and flat synthetic paths covered by `pat` to verify glob inclusion."""
+    clean = normalize_rel_glob(pat, expand_trailing_slash=True)
+    if clean is None:
+        return "", ""
+
+    deep_parts: list[str] = []
+    flat_parts: list[str] = []
+    i = 0
+    n = len(clean)
+    while i < n:
+        ch = clean[i]
+        if ch == "*":
+            if i + 1 < n and clean[i + 1] == "*":
+                if i + 2 < n and clean[i + 2] == "/":
+                    deep_parts.append("__d1__/__d2__/")
+                    flat_parts.append("")
+                    i += 3
+                    continue
+                deep_parts.append("__d1__/__d2__.leaf")
+                flat_parts.append("__leaf__")
+                i += 2
+                continue
+            deep_parts.append("__star__")
+            flat_parts.append("a")
+        elif ch == "?":
+            deep_parts.append("x")
+            flat_parts.append("x")
+        else:
+            deep_parts.append(ch)
+            flat_parts.append(ch)
+        i += 1
+    return "".join(deep_parts), "".join(flat_parts)
+
+
+def is_child_glob_within_parent(
+    child_pat: str,
+    parent_allowed: list[str],
+    parent_forbidden: list[str],
+) -> tuple[bool, str]:
+    """Verify child `--allowed-path` stays within parent `allowed_paths` and outside `forbidden_paths`."""
+    clean_child = normalize_rel_glob(child_pat, expand_trailing_slash=True)
+    if clean_child is None:
+        return (
+            False,
+            f"Invalid or root-escaping child allowed_path glob: '{child_pat}'.",
+        )
+    probe_deep, probe_flat = _glob_probes(clean_child)
+
+    if parent_forbidden:
+        norm_forbidden: list[str] = []
+        for raw_forb in parent_forbidden:
+            if not raw_forb.strip():
+                continue
+            nf = _normalize_parent_glob(raw_forb)
+            if nf is not None:
+                norm_forbidden.append(nf)
+        for forb_pat in norm_forbidden:
+            forb_deep, forb_flat = _glob_probes(forb_pat)
+            if (
+                matches_any_glob(clean_child, [forb_pat])
+                or matches_any_glob(probe_deep, [forb_pat])
+                or matches_any_glob(probe_flat, [forb_pat])
+                or matches_any_glob(forb_deep, [clean_child])
+                or matches_any_glob(forb_flat, [clean_child])
+            ):
+                return (
+                    False,
+                    f"Child allowed_path '{child_pat}' conflicts with parent forbidden_paths {parent_forbidden}.",
+                )
+
+    norm_allowed: list[str] = []
+    for raw_allow in parent_allowed:
+        if not raw_allow.strip():
+            continue
+        na = _normalize_parent_glob(raw_allow)
+        if na is not None:
+            norm_allowed.append(na)
+    if norm_allowed and "**" not in norm_allowed:
+        covered = False
+        for p_pat in norm_allowed:
+            p_base = p_pat[:-1] if p_pat.endswith("/") else p_pat
+            if (
+                matches_any_glob(probe_deep, [p_pat])
+                and matches_any_glob(probe_flat, [p_pat])
+            ) or (
+                "*" not in p_pat
+                and "?" not in p_pat
+                and (clean_child == p_pat or clean_child.startswith(p_base + "/"))
+            ):
+                covered = True
+                break
+        if not covered:
+            return (
+                False,
+                f"Child allowed_path '{child_pat}' escapes parent allowed_paths {parent_allowed}.",
+            )
+
+    return True, ""
 
 
 def emit_json(payload: dict[str, Any], exit_code: int = 0) -> int:
@@ -297,12 +546,23 @@ def cmd_lint(args: argparse.Namespace) -> int:
             tools = fm.get("tools")
             if not isinstance(tools, list) or not tools:
                 issues.append(f"{md_file.relative_to(root)}: must declare non-empty tools list.")
-            elif role_slug in READ_ONLY_SOD_ROLES:
-                illegal = sorted(set(tools) & FORBIDDEN_SOD_WRITE_TOOLS)
-                if illegal:
+            else:
+                if role_slug in READ_ONLY_SOD_ROLES:
+                    illegal = sorted(set(tools) & FORBIDDEN_SOD_WRITE_TOOLS)
+                    if illegal:
+                        issues.append(
+                            f"{md_file.relative_to(root)}: SoD violation! Read-only role '{role_slug}' grants {illegal}."
+                        )
+                if "define_subagent" in tools:
                     issues.append(
-                        f"{md_file.relative_to(root)}: SoD violation! Read-only role '{role_slug}' grants {illegal}."
+                        f"{md_file.relative_to(root)}: Hierarchy violation! Subagent '{role_slug}' must not grant 'define_subagent'."
                     )
+                if role_slug not in COORDINATOR_SUBAGENT_ROLES:
+                    illegal_spawn = sorted(set(tools) & SUBAGENT_SPAWN_TOOLS)
+                    if illegal_spawn:
+                        issues.append(
+                            f"{md_file.relative_to(root)}: Hierarchy ceiling violation! Leaf role '{role_slug}' grants subagent spawn tools {illegal_spawn}."
+                        )
             md_roles.add(role_slug)
 
         codex_dir = agents_dir / "codex"
@@ -324,6 +584,13 @@ def cmd_lint(args: argparse.Namespace) -> int:
                     if role_slug in READ_ONLY_SOD_ROLES and tdata.get("sandbox_mode") != "read-only":
                         issues.append(
                             f"{toml_file.relative_to(root)}: SoD violation! Read-only role '{role_slug}' must set sandbox_mode = 'read-only'."
+                        )
+                    if role_slug not in COORDINATOR_SUBAGENT_ROLES and (
+                        tdata.get("subagent_tools") is True
+                        or tdata.get("can_spawn_subagents") is True
+                    ):
+                        issues.append(
+                            f"{toml_file.relative_to(root)}: Hierarchy ceiling violation! Leaf role '{role_slug}' must not enable subagent_tools or can_spawn_subagents."
                         )
                     toml_roles.add(role_slug)
                 except tomllib.TOMLDecodeError as exc:
@@ -356,6 +623,119 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                 json.dumps({"error": f"--{field_name.replace('_', '-')} must be in 1..5"}) + "\n"
             )
             return 2
+
+    layer = int(args.layer)
+    max_layers = int(args.max_layers)
+    if layer < 1 or layer > MAX_AGENT_LAYERS:
+        return emit_json(
+            {
+                "error": (
+                    "SOGF hard ceiling is 3 layers: "
+                    "Main -> Sub-Orchestrator -> Scout/Maker/Checker; Layer 4+ is forbidden"
+                )
+            },
+            exit_code=2,
+        )
+    if max_layers != 0 and (max_layers < 1 or max_layers > MAX_AGENT_LAYERS):
+        return emit_json(
+            {
+                "error": (
+                    "SOGF hard ceiling is 3 layers: --max-layers must be in 1..3 (or 0 for auto)"
+                )
+            },
+            exit_code=2,
+        )
+    if max_layers != 0 and layer > max_layers:
+        return emit_json(
+            {"error": f"--layer ({layer}) cannot exceed --max-layers ({max_layers})"},
+            exit_code=2,
+        )
+    if args.federated and max_layers != 0 and max_layers < MAX_AGENT_LAYERS:
+        return emit_json(
+            {"error": f"--federated requires 3 layers and conflicts with --max-layers {max_layers}"},
+            exit_code=2,
+        )
+
+    canonical_allowed_args: list[str] = []
+    for raw_ap in args.allowed_path or []:
+        norm_ap = normalize_rel_glob(raw_ap)
+        if norm_ap is None:
+            return emit_json(
+                {"error": f"Invalid or root-escaping --allowed-path glob: '{raw_ap}'"},
+                exit_code=2,
+            )
+        canonical_allowed_args.append(norm_ap)
+
+    canonical_forbidden_args: list[str] = []
+    for raw_fp in args.forbidden_path or []:
+        norm_fp = normalize_rel_glob(raw_fp)
+        if norm_fp is None:
+            return emit_json(
+                {"error": f"Invalid or root-escaping --forbidden-path glob: '{raw_fp}'"},
+                exit_code=2,
+            )
+        canonical_forbidden_args.append(norm_fp)
+
+    effective_layer = layer
+    parent_wo_id: str | None = None
+    parent_allowed_paths: list[str] = []
+    parent_forbidden_paths: list[str] = []
+    if args.parent_work_order:
+        parent_path = Path(args.parent_work_order)
+        if not parent_path.is_file():
+            return emit_json(
+                {"error": f"Parent Work Order file not found: {args.parent_work_order}"},
+                exit_code=2,
+            )
+        try:
+            parent_wo = json.loads(parent_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return emit_json(
+                {"error": f"Invalid parent Work Order JSON: {exc}"},
+                exit_code=2,
+            )
+        parent_wo_id = parent_wo.get("work_order_id")
+        parent_hierarchy = parent_wo.get("hierarchy") or {}
+        parent_layer = int(parent_hierarchy.get("layer", 1))
+        if parent_layer < 1 or parent_layer >= MAX_AGENT_LAYERS:
+            return emit_json(
+                {
+                    "error": (
+                        f"Parent Work Order is at layer {parent_layer}; SOGF hard ceiling is 3 layers: "
+                        "Main -> Sub-Orchestrator -> Scout/Maker/Checker; Layer 4+ is forbidden"
+                    )
+                },
+                exit_code=2,
+            )
+        expected_child_layer = parent_layer + 1
+        if layer > 1 and layer != expected_child_layer:
+            return emit_json(
+                {
+                    "error": (
+                        f"--layer ({layer}) must equal parent layer + 1 ({expected_child_layer})"
+                    )
+                },
+                exit_code=2,
+            )
+        effective_layer = expected_child_layer
+        if max_layers != 0 and effective_layer > max_layers:
+            return emit_json(
+                {
+                    "error": (
+                        f"Derived child layer ({effective_layer}) exceeds --max-layers ({max_layers})"
+                    )
+                },
+                exit_code=2,
+            )
+        parent_scope = parent_wo.get("scope") or {}
+        parent_allowed_paths = list(parent_scope.get("allowed_paths") or [])
+        parent_forbidden_paths = list(parent_scope.get("forbidden_paths") or [])
+        for child_pat in canonical_allowed_args:
+            ok_sub, reason_sub = is_child_glob_within_parent(
+                child_pat, parent_allowed_paths, parent_forbidden_paths
+            )
+            if not ok_sub:
+                return emit_json({"error": reason_sub}, exit_code=2)
 
     split_benefit = round(
         1.4 * (args.pollution - 1)
@@ -441,6 +821,36 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         }
         anti_collapse_rule = "Direct Tier 1 execution"
 
+    if tier == "monolith-jit":
+        recommended_max_layers = 1
+    elif tier == "sod-cell":
+        recommended_max_layers = 2
+    else:
+        extreme_tier3 = (
+            args.parallelism == 5
+            and args.pollution >= 4
+            and args.blast_radius >= 4
+            and args.coupling <= 2
+        )
+        if (
+            args.federated
+            or max_layers == 3
+            or effective_layer == 3
+            or extreme_tier3
+        ):
+            recommended_max_layers = 3
+        else:
+            recommended_max_layers = 2
+
+    if max_layers != 0:
+        recommended_max_layers = min(recommended_max_layers, max_layers)
+
+    layer_policy = (
+        "Default to <= 2 layers (Main -> Scout/Maker/Checker); open Layer 3 "
+        "(Main -> Sub-Orchestrator -> Scout/Maker/Checker) ONLY when strictly necessary "
+        "for ultra-complex multi-subsystem missions."
+    )
+
     result: dict[str, Any] = {
         "title": args.title,
         "tier": tier,
@@ -455,6 +865,10 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         "span_of_control_cap": 5,
         "recommended_wip": max_wip,
         "min_subagents": min_subagents,
+        "max_layers_ceiling": MAX_AGENT_LAYERS,
+        "recommended_max_layers": recommended_max_layers,
+        "federated_sub_orchestrator_enabled": bool(recommended_max_layers == 3),
+        "layer_policy": layer_policy,
         "execution_waves": execution_waves,
         "anti_collapse_rule": anti_collapse_rule,
     }
@@ -463,10 +877,32 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         wo_path = Path(args.emit_work_order)
         wo_path.parent.mkdir(parents=True, exist_ok=True)
         wo_id = wo_path.stem.upper()
+        if canonical_allowed_args:
+            emitted_allowed = list(canonical_allowed_args)
+        elif parent_allowed_paths:
+            emitted_allowed = list(parent_allowed_paths)
+        else:
+            emitted_allowed = ["src/**", "tests/**"]
+
+        if canonical_forbidden_args:
+            emitted_forbidden: list[str] = []
+            for fp in [*parent_forbidden_paths, *canonical_forbidden_args]:
+                if fp not in emitted_forbidden:
+                    emitted_forbidden.append(fp)
+        elif parent_forbidden_paths:
+            emitted_forbidden = list(parent_forbidden_paths)
+        else:
+            emitted_forbidden = [".github/workflows/**", ".env*"]
+
         wo_payload = {
             "work_order_id": wo_id,
             "title": args.title,
             "tier": tier,
+            "hierarchy": {
+                "layer": effective_layer,
+                "max_layers": max(effective_layer, recommended_max_layers),
+                "parent_work_order_id": parent_wo_id,
+            },
             "min_subagents": min_subagents,
             "execution_waves": execution_waves,
             "raci": {
@@ -478,8 +914,8 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             "objective": args.title,
             "non_goals": ["Out-of-scope refactoring outside allowed_paths"],
             "scope": {
-                "allowed_paths": ["src/**", "tests/**"],
-                "forbidden_paths": [".github/workflows/**", ".env*"],
+                "allowed_paths": emitted_allowed,
+                "forbidden_paths": emitted_forbidden,
             },
             "io_contract": {
                 "inputs": [],
@@ -520,6 +956,35 @@ def cmd_verify_handoff(args: argparse.Namespace) -> int:
             f"Work Order ID mismatch: '{wo.get('work_order_id')}' != '{handoff.get('work_order_id')}'."
         )
 
+    hierarchy = wo.get("hierarchy") or {}
+    wo_layer = int(hierarchy.get("layer", 1))
+    wo_max_layers = int(hierarchy.get("max_layers", 2))
+    if (
+        wo_layer < 1
+        or wo_layer > MAX_AGENT_LAYERS
+        or wo_max_layers < 1
+        or wo_max_layers > MAX_AGENT_LAYERS
+    ):
+        violations.append("Hierarchy exceeds SOGF 3-layer ceiling (max_layers <= 3)")
+        andon_escalate = True
+
+    parent_wo: dict[str, Any] | None = None
+    if getattr(args, "parent_work_order", ""):
+        parent_wo = json.loads(Path(args.parent_work_order).read_text(encoding="utf-8"))
+        parent_hierarchy = parent_wo.get("hierarchy") or {}
+        parent_layer = int(parent_hierarchy.get("layer", 1))
+        child_layer = int(hierarchy.get("layer", 2))
+        if not (1 <= parent_layer < child_layer <= MAX_AGENT_LAYERS):
+            violations.append(
+                f"Hierarchy layer mismatch: parent layer ({parent_layer}) must be < child layer ({child_layer}) <= {MAX_AGENT_LAYERS}."
+            )
+            andon_escalate = True
+        declared_parent_id = hierarchy.get("parent_work_order_id")
+        if declared_parent_id not in (None, "", parent_wo.get("work_order_id")):
+            violations.append(
+                f"Parent Work Order ID mismatch: child declares '{declared_parent_id}' != '{parent_wo.get('work_order_id')}'."
+            )
+
     raci = wo.get("raci", {})
     maker_id = handoff.get("maker_id", "")
     checker_id = args.checker_id or raci.get("verifier", "")
@@ -551,15 +1016,37 @@ def cmd_verify_handoff(args: argparse.Namespace) -> int:
     forbidden_paths = scope.get("forbidden_paths", [])
     changed_files = handoff.get("changed_files", [])
 
+    canonical_changed_files: list[tuple[str, str]] = []
     if not isinstance(changed_files, list) or not changed_files:
         violations.append("Handoff must list at least one path in 'changed_files'.")
     else:
-        for rel_file in changed_files:
-            if forbidden_paths and matches_any_glob(rel_file, forbidden_paths):
-                violations.append(f"Forbidden path touched: '{rel_file}'.")
+        parent_scope = (parent_wo or {}).get("scope") or {}
+        parent_allowed = parent_scope.get("allowed_paths") or []
+        parent_forbidden = parent_scope.get("forbidden_paths") or []
+        for raw_path in changed_files:
+            clean = normalize_rel_posix_path(raw_path)
+            if clean is None:
+                violations.append(
+                    f"Invalid or escaping path in changed_files: '{raw_path}'."
+                )
                 andon_escalate = True
-            if allowed_paths and not matches_any_glob(rel_file, allowed_paths):
-                violations.append(f"Out-of-scope edit outside allowed_paths: '{rel_file}'.")
+                continue
+            canonical_changed_files.append((raw_path, clean))
+            if forbidden_paths and matches_any_glob(clean, forbidden_paths):
+                violations.append(f"Forbidden path touched: '{raw_path}'.")
+                andon_escalate = True
+            if allowed_paths and not matches_any_glob(clean, allowed_paths):
+                violations.append(f"Out-of-scope edit outside allowed_paths: '{raw_path}'.")
+            if parent_wo is not None:
+                if parent_forbidden and matches_any_glob(clean, parent_forbidden):
+                    violations.append(
+                        f"Parent forbidden path touched: '{raw_path}' violates parent Work Order '{parent_wo.get('work_order_id')}'."
+                    )
+                    andon_escalate = True
+                if parent_allowed and not matches_any_glob(clean, parent_allowed):
+                    violations.append(
+                        f"Parent scope escape: '{raw_path}' is outside parent Work Order '{parent_wo.get('work_order_id')}' allowed_paths."
+                    )
 
     runs = handoff.get("verification_runs", [])
     if not isinstance(runs, list) or not runs:
@@ -571,20 +1058,26 @@ def cmd_verify_handoff(args: argparse.Namespace) -> int:
                     f"verification_runs[{idx}] ('{run.get('command')}') exited with {run.get('exit_code')}."
                 )
 
-    if args.repo and isinstance(changed_files, list):
+    if args.repo and canonical_changed_files:
         repo_root = Path(args.repo).resolve()
         private_key_re = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
         stub_re = re.compile(r"\b(?:NotImplementedError|TODO\(sogf-stub\))\b")
-        for rel_file in changed_files:
-            fpath = (repo_root / rel_file).resolve()
+        for raw_path, clean in canonical_changed_files:
+            fpath = (repo_root / clean).resolve()
+            if not fpath.is_relative_to(repo_root):
+                violations.append(
+                    f"Invalid or escaping path in changed_files: '{raw_path}'."
+                )
+                andon_escalate = True
+                continue
             if fpath.is_file():
                 content = fpath.read_text(encoding="utf-8", errors="ignore")
                 if private_key_re.search(content):
-                    violations.append(f"Secret hygiene block: private key header in '{rel_file}'.")
+                    violations.append(f"Secret hygiene block: private key header in '{raw_path}'.")
                     andon_escalate = True
                 if stub_re.search(content):
                     violations.append(
-                        f"Anti-reward-hacking block: unimplemented stub marker found in '{rel_file}'."
+                        f"Anti-reward-hacking block: unimplemented stub marker found in '{raw_path}'."
                     )
 
     if not violations:
@@ -798,11 +1291,14 @@ def cmd_scorecard(args: argparse.Namespace) -> int:
     for rec in records:
         wo_key = logical_work_order_id(str(rec.get("work_order_id", "WO-UNKNOWN")))
         rec_tier = str(rec.get("tier", "monolith-jit"))
+        rec_layers = int(rec.get("layers_used", 0) or 0)
         lo_entry = logical_orders.setdefault(
-            wo_key, {"tier": rec_tier, "roles": []}
+            wo_key, {"tier": rec_tier, "roles": [], "layers_used": 0}
         )
         if tier_rank.get(rec_tier, 0) > tier_rank.get(lo_entry["tier"], 0):
             lo_entry["tier"] = rec_tier
+        if rec_layers > lo_entry["layers_used"]:
+            lo_entry["layers_used"] = rec_layers
         lo_entry["roles"].extend(str(rec.get("role", "")).split(","))
 
     multi_agent_wos = 0
@@ -811,9 +1307,9 @@ def cmd_scorecard(args: argparse.Namespace) -> int:
     for lo_entry in logical_orders.values():
         lo_tier = lo_entry["tier"]
         unique_roles = dedupe_roles_case_insensitive(lo_entry["roles"])
-        delegated_roles = [
-            r for r in unique_roles if r.lower() not in ORCHESTRATOR_ROLE_NAMES
-        ]
+        _, delegated_roles = infer_layers_and_delegated_roles(
+            unique_roles, int(lo_entry.get("layers_used", 0))
+        )
         delegated_cnt = len(delegated_roles)
         min_req = min_delegated_subagents_for_tier(lo_tier)
         if min_req > 0 or delegated_cnt >= 2:
@@ -1009,6 +1505,12 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
 
 
 def cmd_post_eval(args: argparse.Namespace) -> int:
+    if args.layers_used < 0 or args.layers_used > MAX_AGENT_LAYERS:
+        return emit_json(
+            {"error": f"--layers-used must be in 0..{MAX_AGENT_LAYERS} (0=auto)"},
+            exit_code=2,
+        )
+
     if args.skip_eval or is_eval_opted_out(args.user_input or ""):
         return emit_json(
             {
@@ -1045,6 +1547,10 @@ def cmd_post_eval(args: argparse.Namespace) -> int:
         roles = ["primary-agent"]
         role_skills = [primary_skill]
 
+    layers_used, delegated_subagent_roles = infer_layers_and_delegated_roles(
+        roles, args.layers_used
+    )
+
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     total_actions = max(args.total_actions, args.waste_actions, 1)
 
@@ -1057,6 +1563,7 @@ def cmd_post_eval(args: argparse.Namespace) -> int:
                 if len(roles) == 1
                 else f"{args.work_order_id}:{idx + 1}",
                 "tier": args.tier,
+                "layers_used": layers_used,
                 "role": role_name,
                 "skill": role_skills[idx],
                 "outcome": args.outcome,
@@ -1079,9 +1586,6 @@ def cmd_post_eval(args: argparse.Namespace) -> int:
     rolling_fpy = round(fpy_hits / total, 3) if total else 1.0
     task_waste_ratio = round(args.waste_actions / total_actions, 3)
     pip_alert = rolling_fpy < 0.70 or task_waste_ratio > 0.25
-    delegated_subagent_roles = [
-        r for r in roles if r.lower() not in ORCHESTRATOR_ROLE_NAMES
-    ]
     min_required = min_delegated_subagents_for_tier(args.tier)
     under_delegated = len(delegated_subagent_roles) < min_required
 
@@ -1099,6 +1603,7 @@ def cmd_post_eval(args: argparse.Namespace) -> int:
         "ledger": str(ledger_path),
         "work_order_id": args.work_order_id,
         "tier": args.tier,
+        "layers_used": layers_used,
         "roles": roles,
         "skills": skills,
         "delegated_subagent_count": len(delegated_subagent_roles),
@@ -1149,6 +1654,398 @@ def _workspace_has_uncommitted_changes(cwd: Path) -> bool:
         return False
 
 
+def _unquote_arg_str(val: Any) -> str:
+    if val is None:
+        return ""
+    s = str(val).strip()
+    if len(s) >= 2 and (
+        (s[0] == '"' and s[-1] == '"') or (s[0] == "'" and s[-1] == "'")
+    ):
+        s = s[1:-1].strip()
+    return s
+
+
+def _parse_iso_timestamp(entry: dict[str, Any]) -> float | None:
+    step = entry.get("step") if isinstance(entry.get("step"), dict) else {}
+    for container in (entry, step):
+        for key in ("timestamp", "created_at", "createdAt"):
+            raw = container.get(key)
+            if isinstance(raw, (int, float)):
+                ts_val = float(raw)
+                return ts_val / 1000.0 if ts_val > 1e12 else ts_val
+            if isinstance(raw, str) and raw.strip():
+                try:
+                    return datetime.fromisoformat(
+                        raw.strip().replace("Z", "+00:00")
+                    ).timestamp()
+                except ValueError:
+                    continue
+    return None
+
+
+def _entry_text_content(entry: dict[str, Any]) -> str:
+    step = entry.get("step") if isinstance(entry.get("step"), dict) else {}
+    parts: list[str] = []
+    for container in (entry, step):
+        for key in ("content", "text", "prompt", "userMessage"):
+            val = container.get(key)
+            if isinstance(val, str):
+                parts.append(val)
+            elif isinstance(val, list):
+                for item in val:
+                    if isinstance(item, str):
+                        parts.append(item)
+                    elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                        parts.append(item["text"])
+        msg = container.get("message")
+        if isinstance(msg, dict):
+            mc = msg.get("content")
+            if isinstance(mc, str):
+                parts.append(mc)
+            elif isinstance(mc, list):
+                for item in mc:
+                    if isinstance(item, str):
+                        parts.append(item)
+                    elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                        parts.append(item["text"])
+    return "\n".join(parts)
+
+
+def _is_real_user_turn_entry(entry: dict[str, Any]) -> bool:
+    step = entry.get("step") if isinstance(entry.get("step"), dict) else {}
+    msg = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+    etype = str(entry.get("type") or step.get("type") or "").strip()
+    esource = str(entry.get("source") or step.get("source") or "").strip()
+    erole = str(
+        entry.get("role") or step.get("role") or msg.get("role") or ""
+    ).strip()
+
+    if (
+        etype.upper() == "SYSTEM_MESSAGE"
+        or esource.upper() == "SYSTEM"
+        or erole.lower() in {"system", "assistant", "model", "tool"}
+    ):
+        return False
+
+    text = _entry_text_content(entry)
+    if (
+        "Stop hook blocked termination" in text
+        or "SOGF Default Post-Task Evaluation Gate" in text
+    ):
+        return False
+
+    if etype == "USER_INPUT" or esource == "USER_EXPLICIT":
+        return True
+
+    if erole.lower() == "user" or etype.lower() == "user":
+        # Exclude pure tool_result blocks that some harnesses wrap in role="user"
+        for content_cand in (entry.get("content"), step.get("content"), msg.get("content")):
+            if isinstance(content_cand, list) and content_cand and all(
+                isinstance(b, dict) and str(b.get("type", "")).lower() == "tool_result"
+                for b in content_cand
+            ):
+                return False
+        return True
+
+    return False
+
+
+def _coerce_args_dict(raw_args: Any) -> dict[str, Any]:
+    if isinstance(raw_args, dict):
+        return raw_args
+    if isinstance(raw_args, str) and raw_args.strip():
+        try:
+            parsed = json.loads(raw_args)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            out: dict[str, Any] = {"_raw": raw_args}
+            for key in ("TypeName", "subagent_type", "subagentType", "CommandLine", "command"):
+                m = re.search(rf'"{key}"\s*:\s*"([^"]+)"', raw_args)
+                if m:
+                    out[key] = m.group(1)
+            return out
+    return {}
+
+
+def _extract_tool_from_call_dict(call_obj: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    fn = call_obj.get("function") if isinstance(call_obj.get("function"), dict) else None
+    raw_name = (
+        call_obj.get("name")
+        or call_obj.get("toolName")
+        or call_obj.get("tool_name")
+        or (fn.get("name") if fn else None)
+    )
+    name = _unquote_arg_str(raw_name)
+    if not name:
+        return None
+    raw_args = (
+        call_obj.get("args")
+        if "args" in call_obj
+        else call_obj.get("arguments")
+        if "arguments" in call_obj
+        else call_obj.get("input")
+        if "input" in call_obj
+        else call_obj.get("parameters")
+        if "parameters" in call_obj
+        else (fn.get("arguments") or fn.get("args"))
+        if fn
+        else None
+    )
+    args_dict = _coerce_args_dict(raw_args)
+    if not args_dict:
+        # Support flat call dicts where TypeName / subagent_type / command live directly on call_obj
+        for k in ("TypeName", "subagent_type", "subagentType", "CommandLine", "command"):
+            if k in call_obj:
+                args_dict[k] = call_obj[k]
+    return name, args_dict
+
+
+def _extract_step_tool_calls(entry: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    containers: list[dict[str, Any]] = [entry]
+    if isinstance(entry.get("step"), dict):
+        containers.append(entry["step"])
+
+    for container in containers:
+        if container.get("toolName") or container.get("tool_name"):
+            extracted = _extract_tool_from_call_dict(container)
+            if extracted:
+                calls.append(extracted)
+        elif container.get("name") and (
+            str(container.get("type", "")).lower()
+            in {"tool_call", "tool_use", "function_call", "tool"}
+            or any(k in container for k in ("args", "arguments", "input", "parameters"))
+        ):
+            extracted = _extract_tool_from_call_dict(container)
+            if extracted:
+                calls.append(extracted)
+
+        for single_key in (
+            "toolCall",
+            "tool_call",
+            "functionCall",
+            "function_call",
+            "call",
+        ):
+            sub_obj = container.get(single_key)
+            if isinstance(sub_obj, dict):
+                extracted = _extract_tool_from_call_dict(sub_obj)
+                if extracted:
+                    calls.append(extracted)
+
+        for list_key in ("tool_calls", "toolCalls"):
+            raw_list = container.get(list_key)
+            if isinstance(raw_list, list):
+                for item in raw_list:
+                    if isinstance(item, dict):
+                        extracted = _extract_tool_from_call_dict(item)
+                        if extracted:
+                            calls.append(extracted)
+
+        msg = container.get("message") if isinstance(container.get("message"), dict) else None
+        for blocks_cand in (
+            container.get("content"),
+            msg.get("content") if msg else None,
+        ):
+            if isinstance(blocks_cand, list):
+                for blk in blocks_cand:
+                    if isinstance(blk, dict) and str(blk.get("type", "")).lower() in {
+                        "tool_use",
+                        "tool_call",
+                        "function_call",
+                    }:
+                        extracted = _extract_tool_from_call_dict(blk)
+                        if extracted:
+                            calls.append(extracted)
+
+    return calls
+
+
+def _extract_subagent_type(tool_args: dict[str, Any]) -> str:
+    for key in ("TypeName", "subagent_type", "subagentType", "agent_type", "type"):
+        if key in tool_args and tool_args[key] is not None:
+            val = _unquote_arg_str(tool_args[key])
+            if val:
+                return val
+    return ""
+
+
+def _extract_command_text(tool_args: dict[str, Any]) -> str:
+    for key in ("CommandLine", "command", "cmd", "_raw"):
+        if key in tool_args and tool_args[key] is not None:
+            return _unquote_arg_str(tool_args[key])
+    return ""
+
+
+def _workspace_has_changes_since(
+    cwd: Path, baseline_ts: float, include_untracked: bool
+) -> bool:
+    wo_dir = cwd / ".sogf" / "work-orders"
+    if wo_dir.is_dir():
+        for wo_file in wo_dir.glob("*.json"):
+            try:
+                if wo_file.stat().st_mtime > baseline_ts:
+                    return True
+            except OSError:
+                continue
+
+    if not (cwd / ".git").exists():
+        return False
+
+    git_cmd = ["git", "-C", str(cwd), "status", "--porcelain"]
+    if include_untracked:
+        git_cmd.append("-uall")
+    else:
+        git_cmd.append("--untracked-files=no")
+
+    try:
+        proc = subprocess.run(
+            git_cmd,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return False
+    except Exception:
+        return False
+
+    for raw_line in proc.stdout.splitlines():
+        if len(raw_line) < 4 or not raw_line.strip():
+            continue
+        status_xy = raw_line[:2]
+        path_part = raw_line[3:].strip()
+        if " -> " in path_part and ("R" in status_xy or "C" in status_xy):
+            path_part = path_part.split(" -> ", 1)[1].strip()
+        if len(path_part) >= 2 and path_part[0] == '"' and path_part[-1] == '"':
+            path_part = path_part[1:-1]
+        rel_norm = normalize_rel_posix_path(path_part)
+        if not rel_norm:
+            continue
+        if rel_norm == ".sogf/ledger.jsonl" or rel_norm.startswith(".sogf/work-orders/"):
+            continue
+        if not include_untracked and rel_norm.startswith(".sogf/"):
+            continue
+
+        candidate = cwd / rel_norm
+        try:
+            if candidate.exists() or candidate.is_symlink():
+                if candidate.lstat().st_mtime > baseline_ts:
+                    return True
+            else:
+                anc = candidate.parent
+                while anc != cwd and not anc.exists():
+                    if anc.parent == anc:
+                        break
+                    anc = anc.parent
+                if anc.exists() and anc.stat().st_mtime > baseline_ts:
+                    return True
+        except OSError:
+            continue
+
+    return False
+
+
+def _turn_has_unevaluated_mutations(
+    payload: dict[str, Any], cwd: Path, ledger: Path
+) -> bool:
+    ledger_exists = ledger.is_file()
+    ledger_mtime = ledger.stat().st_mtime if ledger_exists else 0.0
+
+    tp_str = str(
+        payload.get("transcriptPath") or payload.get("transcript_path") or ""
+    ).strip()
+    tp = Path(tp_str) if tp_str else None
+    if tp is not None and tp.is_file():
+        entries: list[dict[str, Any]] = []
+        try:
+            raw_lines = tp.read_text(encoding="utf-8", errors="replace").splitlines()
+            tp_mtime = tp.stat().st_mtime
+        except OSError:
+            raw_lines = []
+            tp_mtime = 0.0
+
+        for raw_line in raw_lines:
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            try:
+                parsed = json.loads(stripped)
+                if isinstance(parsed, dict):
+                    entries.append(parsed)
+            except Exception:
+                continue
+
+        if entries:
+            last_user_idx: int | None = None
+            for idx, entry in enumerate(entries):
+                if _is_real_user_turn_entry(entry):
+                    last_user_idx = idx
+
+            if last_user_idx is not None:
+                turn_start_ts = _parse_iso_timestamp(entries[last_user_idx])
+                post_user_entries = entries[last_user_idx + 1 :]
+            else:
+                turn_start_ts = None
+                post_user_entries = entries
+
+            has_mutating_call = False
+            last_mut_ts: float | None = None
+            post_eval_after_mut = False
+            ran_shell_command = False
+
+            for step_entry in post_user_entries:
+                step_ts = _parse_iso_timestamp(step_entry)
+                for tool_name, tool_args in _extract_step_tool_calls(step_entry):
+                    if tool_name in MUTATING_TOOLS:
+                        has_mutating_call = True
+                        last_mut_ts = step_ts
+                        post_eval_after_mut = False
+                    elif tool_name in {"invoke_subagent", "Task"}:
+                        sub_type = _extract_subagent_type(tool_args)
+                        if (
+                            not sub_type
+                            or (
+                                sub_type not in READ_ONLY_SUBAGENT_TYPES
+                                and sub_type.lower() not in READ_ONLY_SUBAGENT_TYPES_LOWER
+                            )
+                        ):
+                            has_mutating_call = True
+                            last_mut_ts = step_ts
+                            post_eval_after_mut = False
+                    elif tool_name in {"run_command", "Bash"}:
+                        ran_shell_command = True
+                        cmd_text = _extract_command_text(tool_args)
+                        if has_mutating_call and (
+                            "post-eval" in cmd_text or "audit-log" in cmd_text
+                        ):
+                            post_eval_after_mut = True
+
+            if has_mutating_call:
+                if ledger_exists:
+                    ref_ts = last_mut_ts if last_mut_ts is not None else turn_start_ts
+                    if post_eval_after_mut and (ref_ts is None or ledger_mtime >= ref_ts):
+                        return False
+                    if ledger_mtime >= tp_mtime and (ref_ts is None or ledger_mtime >= ref_ts):
+                        return False
+                    if ref_ts is not None and ledger_mtime >= (ref_ts + 1.0):
+                        return False
+                return True
+
+            if not ran_shell_command:
+                return False
+
+            baseline_ts = max(turn_start_ts or 0.0, ledger_mtime)
+            return _workspace_has_changes_since(cwd, baseline_ts, include_untracked=True)
+
+    # Case 2: transcriptPath missing, unreadable, or empty
+    if ledger_exists:
+        return _workspace_has_changes_since(cwd, ledger_mtime, include_untracked=False)
+    return _workspace_has_uncommitted_changes(cwd)
+
+
 def _is_subagent_transcript(transcript_path_str: str) -> bool:
     if not transcript_path_str:
         return False
@@ -1190,7 +2087,9 @@ def cmd_stop_hook(args: argparse.Namespace) -> int:
         payload.get("isSubagent")
         or payload.get("parentConversationId")
         or (root_conv and cur_conv and root_conv != cur_conv)
-        or _is_subagent_transcript(str(payload.get("transcriptPath") or ""))
+        or _is_subagent_transcript(
+            str(payload.get("transcriptPath") or payload.get("transcript_path") or "")
+        )
     )
     if (
         payload.get("continuationActive") is True
@@ -1227,16 +2126,12 @@ def cmd_stop_hook(args: argparse.Namespace) -> int:
         sys.stdout.write("{}\n")
         return 0
 
-    # Skip pure Q&A turns with no tracked workspace mutations or active work orders.
-    if not _workspace_has_uncommitted_changes(cwd):
+    ledger = cwd / ".sogf" / "ledger.jsonl"
+    if not _turn_has_unevaluated_mutations(payload, cwd, ledger):
         sys.stdout.write("{}\n")
         return 0
 
-    ledger = cwd / ".sogf" / "ledger.jsonl"
     now_ts = time.time()
-    if ledger.is_file() and (now_ts - ledger.stat().st_mtime) <= float(args.fresh_seconds):
-        sys.stdout.write("{}\n")
-        return 0
 
     # Debounce once per (conversationId, user_text_hash) so a single turn never nudges twice.
     conv_id = str(payload.get("conversationId") or payload.get("session_id") or "default")
@@ -1261,10 +2156,16 @@ def cmd_stop_hook(args: argparse.Namespace) -> int:
         {
             "decision": "continue",
             "reason": (
-                "SOGF Default Post-Task Evaluation Gate: engineering changes were detected in the current workspace, "
-                "but no fresh post-eval record has been written to `.sogf/ledger.jsonl`. "
-                "Because the user did not opt out of evaluation, run `sogf post-eval` to record task telemetry "
-                "and append a concise SOGF Post-Task Evaluation summary at the end of your reply."
+                "SOGF Default Post-Task Evaluation Gate: engineering changes were detected in this turn, "
+                "but no fresh post-eval record was written to `.sogf/ledger.jsonl`. "
+                "1) Run `sogf post-eval` now, attaching each delegated subagent's concrete work outcome "
+                "and the 3-5 line SOGF Post-Task Evaluation summary in your message alongside that `sogf post-eval` "
+                "tool call so the IDE folds the work record natively inside `Worked for Xm > N/N steps` "
+                "(do NOT use HTML `<details>` tags). "
+                "2) CRITICAL ANTI-COLLAPSE UI RULE: Because a Stop-hook continuation collapses your earlier "
+                "pre-hook response into the intermediate steps accordion, your final reply after `sogf post-eval` "
+                "MUST re-emit your COMPLETE user-facing answer or delivery summary IN FULL first—"
+                "NEVER output only the evaluation block alone."
             ),
         },
         exit_code=0,
@@ -1525,12 +2426,51 @@ def build_parser() -> argparse.ArgumentParser:
     p_disp.add_argument("--pollution", type=int, required=True, help="Context pollution score (1-5).")
     p_disp.add_argument("--blast-radius", type=int, required=True, help="Risk & irreversibility score (1-5).")
     p_disp.add_argument("--parallelism", type=int, required=True, help="Horizontal partitionability score (1-5).")
+    p_disp.add_argument(
+        "--layer",
+        type=int,
+        default=1,
+        help="Current hierarchy layer (1=Main Session, 2=Sub-Orchestrator/Leaf, 3=Leaf under Sub-Orchestrator; max 3).",
+    )
+    p_disp.add_argument(
+        "--max-layers",
+        type=int,
+        default=0,
+        help="Explicit max hierarchy layers ceiling (1..3; 0=auto, defaulting to <=2 unless --federated or extreme complexity).",
+    )
+    p_disp.add_argument(
+        "--federated",
+        action="store_true",
+        help="Explicitly opt into 3-layer Federated Sub-Orchestrator topology (Main -> Sub-Orchestrator -> Scout/Maker/Checker) for ultra-complex multi-subsystem tasks.",
+    )
+    p_disp.add_argument(
+        "--parent-work-order",
+        default="",
+        help="Optional parent Work Order JSON path when a Layer-2 Sub-Orchestrator emits a Layer-3 child Work Order.",
+    )
+    p_disp.add_argument(
+        "--allowed-path",
+        action="append",
+        default=[],
+        help="Optional writable glob(s) for emitted Work Order.",
+    )
+    p_disp.add_argument(
+        "--forbidden-path",
+        action="append",
+        default=[],
+        help="Optional forbidden glob(s) for emitted Work Order.",
+    )
     p_disp.add_argument("--emit-work-order", help="Optional output path for scaffolded JSON Work Order.")
     p_disp.set_defaults(func=cmd_dispatch)
 
     p_ver = sub.add_parser("verify-handoff", help="Run 2nd-line SoD, scope, Andon cap, and stub/secret gates.")
     p_ver.add_argument("--work-order", required=True, help="Path to Work Order JSON.")
     p_ver.add_argument("--handoff", required=True, help="Path to Maker Handoff Manifest JSON.")
+    p_ver.add_argument(
+        "--parent-work-order",
+        default="",
+        help="Optional parent Work Order JSON path to verify hierarchical layer and subdomain scope compliance.",
+    )
     p_ver.add_argument("--repo", help="Optional repository path to inspect changed files for stubs/private keys.")
     p_ver.add_argument("--checker-id", help="Optional explicit verifier identity override.")
     p_ver.set_defaults(func=cmd_verify_handoff)
@@ -1608,6 +2548,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--waste-actions", type=int, default=0)
     p_eval.add_argument("--total-actions", type=int, default=10)
     p_eval.add_argument("--scope-violations", type=int, default=0)
+    p_eval.add_argument(
+        "--layers-used",
+        type=int,
+        default=0,
+        help="Explicit hierarchy depth used (1..3; 0=infer automatically from roles).",
+    )
     p_eval.add_argument("--user-input", default="", help="Latest user prompt to check explicit opt-out.")
     p_eval.add_argument("--skip-eval", action="store_true", help="Explicit opt-out flag.")
     p_eval.set_defaults(func=cmd_post_eval)

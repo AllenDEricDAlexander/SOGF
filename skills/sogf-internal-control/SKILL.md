@@ -26,6 +26,8 @@ SOGF neutralizes agency risk through **Three-Role Segregation of Duties (`[A] !=
 3. **Read-Only Verifier & Protected Acceptance Criteria**:
    - Checkers (`sogf-checker`, `code-reviewer`, `qa-expert` acting as `[Gate]`) operate with read and test-execution privileges only. Because a Checker cannot silently hot-patch code itself, it has zero incentive to rationalize defects.
    - Acceptance test suites and Work Order `dod` predicates are listed in `forbidden_paths` for Makers.
+4. **Controlled 3-Layer Federated SoD (`L2 Sub-Orchestrator != L3 Maker != L3 Checker`)**:
+   - Default strictly to `<= 2` layers (`L1 Main -> L2 Specialists`). When ultra-complex `--federated` missions delegate bounded domains to a **Layer-2 `sogf-orchestrator`**, that L2 coordinator must preserve `[A] != [R] != [Gate]` across its **Layer-3 leaf `Maker` and `Checker`** subagents, must **never** invoke `sogf-orchestrator` or `self` (zero Layer-4 recursion), and must constrain every L3 child Work Order's `allowed_paths` to a strict subset of its L2 parent `allowed_paths`.
 
 ## 2. Three Lines of Defense Execution Flow
 
@@ -36,11 +38,18 @@ Before emitting a handoff, every Wave 2 Maker shard must:
 - Emit a typed **Handoff Manifest** following [references/verification-rubric.md](./references/verification-rubric.md).
 
 ### Second Line of Defense — Single-Lens & Dual-Lens Parallel Gate (`[Gate]` Checkers + `bin/sogf`)
-1. Run deterministic structural & boundary validation first:
+1. Run deterministic structural & boundary validation first (passing `--parent-work-order` whenever verifying a Layer-3 federated child Work Order against its Layer-2 parent scope):
    ```sh
    ./bin/sogf verify-handoff \
      --work-order .sogf/work-orders/WO-001.json \
      --handoff .sogf/handoffs/WO-001-handoff.json \
+     --repo .
+
+   # Federated L2 -> L3 parent-child scope subset verification:
+   ./bin/sogf verify-handoff \
+     --work-order .sogf/work-orders/WO-001-L3.json \
+     --parent-work-order .sogf/work-orders/WO-001-L2.json \
+     --handoff .sogf/handoffs/WO-001-L3-handoff.json \
      --repo .
    ```
 2. Select **Single-Lens vs Dual-Lens Parallel Verification (Wave 3)**:
